@@ -28,6 +28,7 @@ export function getStatusColor(status: string): string {
     case 'cancelled': return 'badge-cancelled'
     case 'overdue': return 'badge-overdue'
     case 'pending': return 'badge-pending'
+    case 'rescheduled': return 'badge-rescheduled'
     case 'present': return 'badge-completed'
     case 'absent': return 'badge-cancelled'
     case 'pass': return 'badge-completed'

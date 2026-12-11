@@ -99,7 +99,7 @@ export default function TrainingsPage() {
 
   const handleExport = () => {
     exportToExcel(
-      filtered,
+      filtered as unknown as Record<string, unknown>[],
       [
         { key: 'name', label: 'Training Name' },
         { key: 'description', label: 'Description' },

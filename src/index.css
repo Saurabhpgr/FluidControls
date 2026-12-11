@@ -124,6 +124,10 @@
     @apply bg-yellow-100 text-yellow-700 border border-yellow-200;
   }
 
+  .badge-rescheduled {
+    @apply bg-sky-100 text-sky-700 border border-sky-200;
+  }
+
   .status-badge {
     @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium;
   }

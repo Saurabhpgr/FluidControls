@@ -1,3 +1,5 @@
+import type { TrainingFrequency } from './index'
+
 export type Json =
   | string
   | number
@@ -14,7 +16,7 @@ export interface Database {
           id: string
           name: string
           description: string | null
-          frequency: string
+          frequency: TrainingFrequency
           is_active: boolean
           created_at: string
         }
@@ -22,7 +24,7 @@ export interface Database {
           id?: string
           name: string
           description?: string | null
-          frequency: string
+          frequency: TrainingFrequency
           is_active?: boolean
           created_at?: string
         }
@@ -30,10 +32,11 @@ export interface Database {
           id?: string
           name?: string
           description?: string | null
-          frequency?: string
+          frequency?: TrainingFrequency
           is_active?: boolean
           created_at?: string
         }
+        Relationships: []
       }
       departments: {
         Row: {
@@ -48,6 +51,7 @@ export interface Database {
           id?: string
           name?: string
         }
+        Relationships: []
       }
       employees: {
         Row: {
@@ -61,7 +65,7 @@ export interface Database {
         }
         Insert: {
           id?: string
-          employee_code: string
+          employee_code?: string
           name: string
           email: string
           department_id: string
@@ -77,6 +81,7 @@ export interface Database {
           designation?: string
           is_active?: boolean
         }
+        Relationships: []
       }
       training_schedules: {
         Row: {
@@ -112,6 +117,7 @@ export interface Database {
           notes?: string | null
           created_at?: string
         }
+        Relationships: []
       }
       schedule_employees: {
         Row: {
@@ -129,6 +135,7 @@ export interface Database {
           schedule_id?: string
           employee_id?: string
         }
+        Relationships: []
       }
       attendance: {
         Row: {
@@ -152,6 +159,7 @@ export interface Database {
           attendance_status?: string
           marked_at?: string | null
         }
+        Relationships: []
       }
       employee_training_history: {
         Row: {
@@ -181,6 +189,7 @@ export interface Database {
           completed_on?: string | null
           due_date?: string | null
         }
+        Relationships: []
       }
       quizzes: {
         Row: {
@@ -204,6 +213,7 @@ export interface Database {
           form_link?: string
           pass_score?: number | null
         }
+        Relationships: []
       }
       quiz_results: {
         Row: {
@@ -230,6 +240,7 @@ export interface Database {
           result_status?: string
           submitted_at?: string
         }
+        Relationships: []
       }
       training_materials: {
         Row: {
@@ -256,6 +267,7 @@ export interface Database {
           resource_type?: string
           uploaded_at?: string
         }
+        Relationships: []
       }
       notifications: {
         Row: {
@@ -285,6 +297,7 @@ export interface Database {
           sent_at?: string | null
           status?: string
         }
+        Relationships: []
       }
       audit_log: {
         Row: {
@@ -314,18 +327,30 @@ export interface Database {
           details?: Json | null
           created_at?: string
         }
+        Relationships: []
       }
     }
-    Views: {}
+    Views: {
+      [_ in never]: never
+    }
     Functions: {
       mark_attendance_and_update_history: {
         Args: {
           p_schedule_id: string
           p_attendance_data: Json
         }
-        Returns: void
+        Returns: Json
+      }
+      refresh_overdue_training_statuses: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
       }
     }
-    Enums: {}
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
   }
 }

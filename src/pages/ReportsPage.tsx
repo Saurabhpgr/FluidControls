@@ -1,8 +1,18 @@
 import React, { useState, useEffect } from 'react'
-import { Download, Search, Filter, User, TrendingUp, AlertTriangle, CheckCircle, FileSpreadsheet, FileText, Printer } from 'lucide-react'
+import { Download, Search, Filter, User, TrendingUp, AlertTriangle, CheckCircle, FileSpreadsheet, FileText, Printer, CalendarPlus } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { exportToExcel, exportToCsv } from '@/lib/excel'
 import { exportComplianceReportPdf, exportEmployeeHistoryPdf } from '@/lib/pdf'
+import { RescheduleAbsentModal } from '@/components/RescheduleAbsentModal'
+import type { RescheduleEmployeeTarget } from '@/lib/reschedule'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -40,6 +50,15 @@ export default function ReportsPage() {
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null)
   const [empHistory, setEmpHistory] = useState<HistoryWithRelations[]>([])
   const [empDialog, setEmpDialog] = useState(false)
+
+  // Re-schedule / Re-assign modal state
+  const [rescheduleTarget, setRescheduleTarget] = useState<{
+    trainingId: string
+    trainingName: string
+    defaultTrainerName?: string
+    excludeScheduleId?: string
+    employees: RescheduleEmployeeTarget[]
+  } | null>(null)
 
   useEffect(() => {
     loadAll()
@@ -80,7 +99,7 @@ export default function ReportsPage() {
   const todayStr = new Date().toISOString().split('T')[0]
 
   const filtered = history.filter(h => {
-    const isOverdue = h.status === 'overdue' || (h.status === 'pending' && h.due_date && h.due_date < todayStr)
+    const isOverdue = h.status === 'overdue' || (h.status === 'pending' && Boolean(h.due_date) && (h.due_date as string) < todayStr)
     const isPending = h.status === 'pending' && (!h.due_date || h.due_date >= todayStr)
     const isCompleted = h.status === 'completed'
 
@@ -88,6 +107,7 @@ export default function ReportsPage() {
     if (statusFilter === 'completed') matchStatus = isCompleted
     else if (statusFilter === 'pending') matchStatus = isPending
     else if (statusFilter === 'overdue') matchStatus = isOverdue
+    else if (statusFilter === 'rescheduled') matchStatus = h.status === 'rescheduled'
 
     const matchTraining = trainingFilter === 'all' || h.training_id === trainingFilter
     const matchDept = departmentFilter === 'all' || h.employees?.department_id === departmentFilter
@@ -142,8 +162,8 @@ export default function ReportsPage() {
         trainingName: h.trainings?.name || 'N/A',
         scheduledDate: h.training_schedules?.scheduled_date || '',
         status: h.status,
-        completedOn: h.completed_on,
-        dueDate: h.due_date,
+        completedOn: h.completed_on ?? undefined,
+        dueDate: h.due_date ?? undefined,
       })),
       filterSummary: `Status: ${statusFilter} | Dept: ${departmentFilter !== 'all' ? departments.find(d => d.id === departmentFilter)?.name : 'All'} | Training: ${trainingFilter !== 'all' ? trainings.find(t => t.id === trainingFilter)?.name : 'All'}`,
       counts,
@@ -152,7 +172,55 @@ export default function ReportsPage() {
 
   const completedCount = filtered.filter(h => h.status === 'completed').length
   const pendingCount = filtered.filter(h => h.status === 'pending' && (!h.due_date || h.due_date >= todayStr)).length
-  const overdueCount = filtered.filter(h => h.status === 'overdue' || (h.status === 'pending' && h.due_date && h.due_date < todayStr)).length
+  const overdueRows = filtered.filter(h => h.status === 'overdue' || (h.status === 'pending' && h.due_date && h.due_date < todayStr))
+  const overdueCount = overdueRows.length
+
+  const overdueGroups = Object.values(
+    overdueRows.reduce<Record<string, {
+      trainingId: string
+      trainingName: string
+      defaultTrainerName?: string
+      employees: RescheduleEmployeeTarget[]
+    }>>((acc, row) => {
+      if (!row.training_id || !row.employee_id) return acc
+      if (!acc[row.training_id]) {
+        acc[row.training_id] = {
+          trainingId: row.training_id,
+          trainingName: row.trainings?.name || 'Training',
+          defaultTrainerName: row.training_schedules?.trainer_name,
+          employees: [],
+        }
+      }
+      if (!acc[row.training_id].employees.some(e => e.employeeId === row.employee_id)) {
+        acc[row.training_id].employees.push({
+          employeeId: row.employee_id,
+          employeeName: row.employees?.name,
+          employeeCode: row.employees?.employee_code,
+          sourceScheduleId: row.schedule_id,
+          historyId: row.id,
+        })
+      }
+      return acc
+    }, {})
+  )
+
+  const openRescheduleRow = (h: HistoryWithRelations) => {
+    setRescheduleTarget({
+      trainingId: h.training_id,
+      trainingName: h.trainings?.name || 'Training Program',
+      defaultTrainerName: h.training_schedules?.trainer_name,
+      excludeScheduleId: h.schedule_id,
+      employees: [
+        {
+          employeeId: h.employee_id,
+          employeeName: h.employees?.name,
+          employeeCode: h.employees?.employee_code,
+          sourceScheduleId: h.schedule_id,
+          historyId: h.id,
+        },
+      ],
+    })
+  }
 
   const handlePrint = () => {
     // Generate clean printable HTML document in a dedicated hidden iframe
@@ -188,6 +256,8 @@ export default function ReportsPage() {
             <span style="display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-weight: 700; text-transform: uppercase; ${
               h.status === 'completed'
                 ? 'background-color: #d1fae5; color: #065f46; border: 1px solid #a7f3d0;'
+                : h.status === 'rescheduled'
+                ? 'background-color: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd;'
                 : h.status === 'overdue' || (h.status === 'pending' && h.due_date && h.due_date < todayStr)
                 ? 'background-color: #fee2e2; color: #991b1b; border: 1px solid #fecaca;'
                 : 'background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a;'
@@ -301,6 +371,42 @@ export default function ReportsPage() {
           <p className="page-subtitle">Training compliance, audit records & data exports</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {overdueGroups.length === 1 && (
+            <Button
+              size="sm"
+              onClick={() => setRescheduleTarget(overdueGroups[0])}
+              className="bg-blue-600 hover:bg-blue-700 text-white"
+            >
+              <CalendarPlus className="h-4 w-4 mr-1.5" />
+              Re-schedule Overdue ({overdueGroups[0].employees.length})
+            </Button>
+          )}
+          {overdueGroups.length > 1 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white">
+                  <CalendarPlus className="h-4 w-4 mr-1.5" />
+                  Re-schedule Overdue ({overdueCount})
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuLabel className="text-xs">Select Training to Re-schedule</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {overdueGroups.map(group => (
+                  <DropdownMenuItem
+                    key={group.trainingId}
+                    onClick={() => setRescheduleTarget(group)}
+                    className="flex items-center justify-between gap-2 text-xs cursor-pointer"
+                  >
+                    <span className="truncate font-medium">{group.trainingName}</span>
+                    <Badge variant="outline" className="text-[10px] text-red-600 border-red-200 bg-red-50 flex-shrink-0">
+                      {group.employees.length}
+                    </Badge>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <Button variant="outline" size="sm" onClick={() => handleExportExcel(filtered, 'FluidControl_Compliance_Report')}>
             <FileSpreadsheet className="h-4 w-4 text-emerald-600 mr-1.5" /> Excel
           </Button>
@@ -348,6 +454,7 @@ export default function ReportsPage() {
                   <SelectItem value="completed">Completed</SelectItem>
                   <SelectItem value="pending">Pending</SelectItem>
                   <SelectItem value="overdue">Overdue</SelectItem>
+                  <SelectItem value="rescheduled">Rescheduled</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -421,12 +528,16 @@ export default function ReportsPage() {
             </div>
           ) : (
             <div className="overflow-x-auto w-full -mx-3.5 sm:mx-0 px-3.5 sm:px-0">
-              <table className="data-table min-w-[700px]">
+              <table className="data-table min-w-[780px]">
                 <thead>
-                  <tr><th>Employee</th><th>Department</th><th>Training</th><th>Date</th><th>Status</th><th>Completed On</th><th>Due Date</th></tr>
+                  <tr><th>Employee</th><th>Department</th><th>Training</th><th>Date</th><th>Status</th><th>Completed On</th><th>Due Date</th><th className="text-right">Action</th></tr>
                 </thead>
                 <tbody>
-                  {filtered.map(h => (
+                  {filtered.map(h => {
+                    const rowIsOverdue = h.status === 'overdue' || (h.status === 'pending' && Boolean(h.due_date) && (h.due_date as string) < todayStr)
+                    const canReschedule = rowIsOverdue || h.status === 'pending'
+                    const displayStatus = rowIsOverdue ? 'overdue' : h.status
+                    return (
                     <tr key={h.id}>
                       <td>
                         <button onClick={() => openEmpDrilldown(h.employees as unknown as Employee)} className="text-primary hover:underline font-medium flex items-center gap-1.5 whitespace-nowrap text-left">
@@ -441,11 +552,25 @@ export default function ReportsPage() {
                       <td className="text-muted-foreground text-xs whitespace-nowrap">{h.employees?.departments?.name}</td>
                       <td className="whitespace-nowrap">{h.trainings?.name}</td>
                       <td className="text-sm whitespace-nowrap">{formatDate(h.training_schedules?.scheduled_date)}</td>
-                      <td><span className={`status-badge ${getStatusColor(h.status)}`}>{h.status}</span></td>
+                      <td><span className={`status-badge ${getStatusColor(displayStatus)}`}>{displayStatus}</span></td>
                       <td className="text-sm text-muted-foreground whitespace-nowrap">{formatDate(h.completed_on)}</td>
                       <td className="text-sm text-muted-foreground whitespace-nowrap">{formatDate(h.due_date)}</td>
+                      <td className="text-right whitespace-nowrap">
+                        {canReschedule ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openRescheduleRow(h)}
+                            className="h-7 px-2.5 text-xs text-blue-700 border-blue-200 hover:bg-blue-50"
+                          >
+                            <CalendarPlus className="h-3 w-3 mr-1" /> Re-schedule
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
                     </tr>
-                  ))}
+                  )})}
                 </tbody>
               </table>
             </div>
@@ -508,7 +633,7 @@ export default function ReportsPage() {
                     trainingName: h.trainings?.name || '',
                     date: h.training_schedules?.scheduled_date || '',
                     status: h.status,
-                    completedOn: h.completed_on,
+                    completedOn: h.completed_on ?? undefined,
                   })),
                 })
               }
@@ -518,24 +643,59 @@ export default function ReportsPage() {
           </div>
           <div className="overflow-x-auto">
             <table className="data-table">
-              <thead><tr><th>Training</th><th>Date</th><th>Status</th><th>Completed On</th></tr></thead>
+              <thead><tr><th>Training</th><th>Date</th><th>Status</th><th>Completed On</th><th className="text-right">Action</th></tr></thead>
               <tbody>
-                {empHistory.map(h => (
+                {empHistory.map(h => {
+                  const rowOverdue = h.status === 'overdue' || (h.status === 'pending' && Boolean(h.due_date) && (h.due_date as string) < todayStr)
+                  const canResched = rowOverdue || h.status === 'pending'
+                  return (
                   <tr key={h.id}>
                     <td className="font-medium">{h.trainings?.name}</td>
                     <td>{formatDate(h.training_schedules?.scheduled_date)}</td>
-                  <td><span className={`status-badge ${getStatusColor(h.status)}`}>{h.status}</span></td>
+                  <td><span className={`status-badge ${getStatusColor(rowOverdue ? 'overdue' : h.status)}`}>{rowOverdue ? 'overdue' : h.status}</span></td>
                   <td className="text-muted-foreground">{formatDate(h.completed_on)}</td>
+                  <td className="text-right">
+                    {canResched ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => openRescheduleRow(h)}
+                        className="h-7 px-2 text-xs text-blue-700 border-blue-200 hover:bg-blue-50"
+                      >
+                        <CalendarPlus className="h-3 w-3 mr-1" /> Re-schedule
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </td>
                 </tr>
-              ))}
+                )})}
               {empHistory.length === 0 && (
-                <tr><td colSpan={4} className="text-center text-muted-foreground py-8">No training history found</td></tr>
+                <tr><td colSpan={5} className="text-center text-muted-foreground py-8">No training history found</td></tr>
               )}
             </tbody>
           </table>
           </div>
         </DialogContent>
       </Dialog>
+
+      {rescheduleTarget && (
+        <RescheduleAbsentModal
+          open={Boolean(rescheduleTarget)}
+          onOpenChange={open => { if (!open) setRescheduleTarget(null) }}
+          trainingId={rescheduleTarget.trainingId}
+          trainingName={rescheduleTarget.trainingName}
+          defaultTrainerName={rescheduleTarget.defaultTrainerName}
+          excludeScheduleId={rescheduleTarget.excludeScheduleId}
+          employees={rescheduleTarget.employees}
+          onSuccess={() => {
+            loadAll()
+            if (empDialog && selectedEmployee) {
+              openEmpDrilldown(selectedEmployee)
+            }
+          }}
+        />
+      )}
     </div>
   )
 }

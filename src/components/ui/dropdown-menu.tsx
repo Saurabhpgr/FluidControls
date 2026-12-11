@@ -50,7 +50,7 @@ export function DropdownMenuTrigger({
   const { open, setOpen } = React.useContext(DropdownContext)
 
   if (asChild && React.isValidElement(children)) {
-    return React.cloneElement(children as React.ReactElement<{ onClick?: () => void }>, {
+    return React.cloneElement(children as React.ReactElement<{ onClick?: (e: React.MouseEvent) => void }>, {
       onClick: (e: React.MouseEvent) => {
         e.stopPropagation()
         setOpen(!open)

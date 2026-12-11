@@ -45,7 +45,7 @@ export default function DashboardPage() {
     setLoading(true)
     try {
       // Sync overdue statuses automatically in the background
-      supabase.rpc('refresh_overdue_training_statuses').then().catch(() => {})
+      void Promise.resolve(supabase.rpc('refresh_overdue_training_statuses')).catch(() => {})
 
       const now = new Date()
       const quarterStart = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1)
@@ -70,9 +70,10 @@ export default function DashboardPage() {
         supabase.from('departments').select('id, name'),
       ])
 
-      const completed = historyData?.filter(h => h.status === 'completed').length || 0
-      const total = historyData?.length || 0
-      const overdue = historyData?.filter(h => h.status === 'overdue' || (h.status === 'pending' && h.due_date && h.due_date < todayStr)).length || 0
+      const activeHistory = historyData?.filter(h => h.status !== 'rescheduled') || []
+      const completed = activeHistory.filter(h => h.status === 'completed').length
+      const total = activeHistory.length
+      const overdue = activeHistory.filter(h => h.status === 'overdue' || (h.status === 'pending' && h.due_date && h.due_date < todayStr)).length
 
       setStats({
         totalTrainings: totalTrainings || 0,
@@ -106,8 +107,9 @@ export default function DashboardPage() {
             if (!empIds?.length) return { name: dept.name, rate: 0 }
             const ids = empIds.map(e => e.id)
             const { data: deptHistory } = await supabase.from('employee_training_history').select('status').in('employee_id', ids)
-            const deptTotal = deptHistory?.length || 0
-            const deptCompleted = deptHistory?.filter(h => h.status === 'completed').length || 0
+            const activeDeptHistory = (deptHistory || []).filter(h => h.status !== 'rescheduled')
+            const deptTotal = activeDeptHistory.length
+            const deptCompleted = activeDeptHistory.filter(h => h.status === 'completed').length
             return { name: dept.name, rate: deptTotal > 0 ? Math.round((deptCompleted / deptTotal) * 100) : 0 }
           })
         )

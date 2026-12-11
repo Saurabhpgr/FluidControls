@@ -41,6 +41,7 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
 import { toast } from 'sonner'
+import type { Database } from '@/types/database'
 import type { Employee, Department } from '@/types'
 
 interface EmpForm {
@@ -163,7 +164,7 @@ export default function EmployeesPage() {
         toast.success('Employee updated successfully')
       } else {
         // New Employee: let database sequence generate the unique code if not provided
-        const insertPayload: Record<string, unknown> = {
+        const insertPayload: Database['public']['Tables']['employees']['Insert'] = {
           name: empForm.name.trim(),
           email: empForm.email.trim(),
           department_id: empForm.department_id,
@@ -441,7 +442,7 @@ export default function EmployeesPage() {
 
       // 2. Prepare employee payload for insert
       const employeesToInsert = validRows.map(r => {
-        const rowData: Record<string, unknown> = {
+        const rowData: Database['public']['Tables']['employees']['Insert'] = {
           name: r.name,
           email: r.email,
           department_id: deptMap.get(r.departmentName.toLowerCase().trim()) || departments[0]?.id,

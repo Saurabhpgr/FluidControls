@@ -23,12 +23,14 @@ import {
   Eye,
   CheckCircle,
   XCircle,
-  Clock3
+  Clock3,
+  CalendarPlus
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { logAudit } from '@/lib/audit'
 import { exportToExcel } from '@/lib/excel'
 import { exportAttendanceSheetPdf } from '@/lib/pdf'
+import { RescheduleAbsentModal } from '@/components/RescheduleAbsentModal'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -101,6 +103,7 @@ export default function SchedulesPage() {
   const [eventDetailOpen, setEventDetailOpen] = useState(false)
   const [enrolledList, setEnrolledList] = useState<EnrolledEmployeeInfo[]>([])
   const [loadingEnrolled, setLoadingEnrolled] = useState(false)
+  const [rescheduleAbsentOpen, setRescheduleAbsentOpen] = useState(false)
 
   useEffect(() => {
     loadAll()
@@ -306,6 +309,7 @@ export default function SchedulesPage() {
       trainingName,
       scheduledDate: selectedEventSchedule.scheduled_date,
       trainerName: selectedEventSchedule.trainer_name,
+      groupType: selectedEventSchedule.group_type,
       employees: enrolledList.map(e => ({
         name: e.name,
         code: e.code,
@@ -1057,7 +1061,18 @@ export default function SchedulesPage() {
             </div>
           </div>
 
-          <DialogFooter className="gap-2 pt-3 border-t">
+          <DialogFooter className="gap-2 pt-3 border-t flex-wrap">
+            {enrolledList.some(e => e.status === 'absent') && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setRescheduleAbsentOpen(true)}
+                className="border-blue-300 text-blue-700 bg-blue-50/70 hover:bg-blue-100"
+              >
+                <CalendarPlus className="h-4 w-4 mr-1.5" />
+                Re-schedule Absent ({enrolledList.filter(e => e.status === 'absent').length})
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={handleDownloadPdfSheet} disabled={enrolledList.length === 0}>
               <Download className="h-4 w-4 mr-1.5 text-blue-600" /> Download Attendance Sheet PDF
             </Button>
@@ -1214,6 +1229,29 @@ export default function SchedulesPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {selectedEventSchedule && enrolledList.some(e => e.status === 'absent') && (
+        <RescheduleAbsentModal
+          open={rescheduleAbsentOpen}
+          onOpenChange={setRescheduleAbsentOpen}
+          trainingId={selectedEventSchedule.training_id}
+          trainingName={(selectedEventSchedule as unknown as { trainings: { name: string } })?.trainings?.name || 'Training Session'}
+          defaultTrainerName={selectedEventSchedule.trainer_name}
+          excludeScheduleId={selectedEventSchedule.id}
+          employees={enrolledList
+            .filter(e => e.status === 'absent')
+            .map(e => ({
+              employeeId: e.id,
+              employeeName: e.name,
+              employeeCode: e.code,
+              sourceScheduleId: selectedEventSchedule.id,
+            }))}
+          onSuccess={() => {
+            loadAll()
+            openEventDetails(selectedEventSchedule)
+          }}
+        />
+      )}
     </div>
   )
 }

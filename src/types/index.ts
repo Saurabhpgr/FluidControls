@@ -2,7 +2,7 @@ export type TrainingFrequency = 'one_time' | 'monthly' | 'quarterly' | 'half_yea
 export type ScheduleStatus = 'planned' | 'ongoing' | 'completed' | 'cancelled'
 export type GroupType = 'all' | 'department' | 'selected'
 export type AttendanceStatus = 'present' | 'absent' | 'not_marked'
-export type TrainingHistoryStatus = 'completed' | 'pending' | 'overdue'
+export type TrainingHistoryStatus = 'completed' | 'pending' | 'overdue' | 'rescheduled'
 export type ResourceType = 'pdf' | 'video' | 'link' | 'doc'
 export type NotificationType = 'reminder' | 'overdue' | 'new_training_assigned'
 export type NotificationStatus = 'pending' | 'sent' | 'failed'
@@ -151,5 +151,7 @@ export interface AttendanceEntry {
   employee_id: string
   employee_name: string
   employee_code: string
+  department?: string
+  designation?: string
   attendance_status: AttendanceStatus
 }

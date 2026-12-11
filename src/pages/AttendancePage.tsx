@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react'
-import { Search, ClipboardCheck, Save, Download, CheckCircle, XCircle, AlertTriangle, Lock } from 'lucide-react'
+import { Search, ClipboardCheck, Save, Download, CheckCircle, XCircle, AlertTriangle, Lock, CalendarPlus } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { logAudit } from '@/lib/audit'
 import { exportToExcel } from '@/lib/excel'
 import { exportAttendanceSheetPdf } from '@/lib/pdf'
+import { clearPriorOverdueOnCompletion } from '@/lib/reschedule'
+import { RescheduleAbsentModal } from '@/components/RescheduleAbsentModal'
+import type { Database } from '@/types/database'
+import type { TrainingSchedule, AttendanceEntry } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -11,7 +15,6 @@ import { Badge } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
 import { formatDate, getStatusColor } from '@/lib/utils'
 import { toast } from 'sonner'
-import type { TrainingSchedule, AttendanceEntry } from '@/types'
 
 export default function AttendancePage() {
   const [schedules, setSchedules] = useState<TrainingSchedule[]>([])
@@ -20,6 +23,7 @@ export default function AttendancePage() {
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [selectedSchedule, setSelectedSchedule] = useState<TrainingSchedule | null>(null)
+  const [rescheduleOpen, setRescheduleOpen] = useState(false)
 
   useEffect(() => {
     loadSchedules()
@@ -42,7 +46,7 @@ export default function AttendancePage() {
       // Get schedule employees with their current attendance status
       const { data: seData } = await supabase
         .from('schedule_employees')
-        .select('employee_id, employees(id, name, employee_code)')
+        .select('employee_id, employees(id, name, employee_code, designation, departments(name))')
         .eq('schedule_id', scheduleId)
 
       const { data: attData } = await supabase
@@ -53,11 +57,19 @@ export default function AttendancePage() {
       const attMap = new Map(attData?.map(a => [a.employee_id, a.attendance_status]) || [])
 
       const entries: AttendanceEntry[] = (seData || []).map(se => {
-        const emp = se.employees as unknown as { id: string; name: string; employee_code: string }
+        const emp = se.employees as unknown as {
+          id: string
+          name: string
+          employee_code: string
+          designation?: string
+          departments?: { name?: string }
+        }
         return {
           employee_id: emp.id,
           employee_name: emp.name,
           employee_code: emp.employee_code,
+          department: emp.departments?.name || '',
+          designation: emp.designation || '',
           attendance_status: (attMap.get(emp.id) as AttendanceEntry['attendance_status']) || 'not_marked',
         }
       })
@@ -133,19 +145,43 @@ export default function AttendancePage() {
         const { error: attErr } = await supabase.from('attendance').upsert(attRows, { onConflict: 'schedule_id,employee_id' })
         if (attErr) throw attErr
 
-        // 2. Update employee training history
+          // 2. Update employee training history
         if (selectedSchedule) {
+          const presentIds: string[] = []
+          const fallbackDueDate = new Date(new Date(selectedSchedule.scheduled_date).getTime() + 7 * 24 * 60 * 60 * 1000)
+            .toISOString()
+            .split('T')[0]
+          const isPastDue = fallbackDueDate < todayStr
+
           for (const a of attendance) {
-            const histPayload: Record<string, unknown> = {
+            const histPayload: Database['public']['Tables']['employee_training_history']['Insert'] = {
               employee_id: a.employee_id,
               training_id: selectedSchedule.training_id,
               schedule_id: selectedScheduleId,
-              status: a.attendance_status === 'present' ? 'completed' : 'pending',
+              status:
+                a.attendance_status === 'present'
+                  ? 'completed'
+                  : a.attendance_status === 'absent' && isPastDue
+                  ? 'overdue'
+                  : 'pending',
             }
             if (a.attendance_status === 'present') {
               histPayload.completed_on = selectedSchedule.scheduled_date
+              histPayload.due_date = null
+              presentIds.push(a.employee_id)
+            } else if (a.attendance_status === 'absent') {
+              histPayload.due_date = fallbackDueDate
             }
             await supabase.from('employee_training_history').upsert(histPayload, { onConflict: 'employee_id,schedule_id' })
+          }
+
+          if (presentIds.length > 0) {
+            await clearPriorOverdueOnCompletion(
+              selectedSchedule.training_id,
+              selectedScheduleId,
+              selectedSchedule.scheduled_date,
+              presentIds
+            )
           }
 
           // 3. Mark schedule as completed if all marked
@@ -215,7 +251,8 @@ export default function AttendancePage() {
   }
 
   const presentCount = attendance.filter(a => a.attendance_status === 'present').length
-  const absentCount = attendance.filter(a => a.attendance_status === 'absent').length
+  const absentEmployees = attendance.filter(a => a.attendance_status === 'absent')
+  const absentCount = absentEmployees.length
   const notMarkedCount = attendance.filter(a => a.attendance_status === 'not_marked').length
 
   return (
@@ -306,6 +343,16 @@ export default function AttendancePage() {
                   )}
                 </div>
                 <div className="flex items-center gap-2 flex-wrap w-full md:w-auto">
+                  {absentCount > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setRescheduleOpen(true)}
+                      className="flex-1 sm:flex-none text-xs text-blue-700 border-blue-300 bg-blue-50/70 hover:bg-blue-100 h-8"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5 mr-1" /> Re-schedule Absent ({absentCount})
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
@@ -383,6 +430,26 @@ export default function AttendancePage() {
             )}
           </CardContent>
         </Card>
+      )}
+      {selectedSchedule && (
+        <RescheduleAbsentModal
+          open={rescheduleOpen}
+          onOpenChange={setRescheduleOpen}
+          trainingId={selectedSchedule.training_id}
+          trainingName={(selectedSchedule as unknown as { trainings: { name: string } })?.trainings?.name || 'Training Session'}
+          defaultTrainerName={selectedSchedule.trainer_name}
+          excludeScheduleId={selectedSchedule.id}
+          employees={absentEmployees.map(a => ({
+            employeeId: a.employee_id,
+            employeeName: a.employee_name,
+            employeeCode: a.employee_code,
+            sourceScheduleId: selectedSchedule.id,
+          }))}
+          onSuccess={() => {
+            loadSchedules()
+            loadAttendance(selectedSchedule.id)
+          }}
+        />
       )}
     </div>
   )

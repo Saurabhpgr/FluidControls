@@ -376,14 +376,14 @@ export default function NotificationsPage() {
     const { subject, body } = renderMessageForEmployee(emp)
     dispatchMailto(emp.email, '', subject, body)
 
-    supabase.from('notifications').insert({
+    void Promise.resolve(supabase.from('notifications').insert({
       type: selectedTemplate === 'escalation' ? 'overdue' : selectedTemplate === 'invitation' ? 'new_training_assigned' : 'reminder',
       schedule_id: selectedScheduleId,
       employee_id: emp.id,
       message: `${currentTemplate.name} dispatched to ${emp.name} (${emp.email})`,
       sent_at: new Date().toISOString(),
       status: 'sent',
-    }).then(() => {}).catch(() => {})
+    })).catch(() => {})
 
     toast.success(`Redirecting to Mail app for ${emp.name}`)
   }
@@ -411,14 +411,14 @@ export default function NotificationsPage() {
     setPreviewOpen(false)
     dispatchMailto(previewEmployee.email, '', customSubject, customBody)
 
-    supabase.from('notifications').insert({
+    void Promise.resolve(supabase.from('notifications').insert({
       type: selectedTemplate === 'escalation' ? 'overdue' : selectedTemplate === 'invitation' ? 'new_training_assigned' : 'reminder',
       schedule_id: selectedScheduleId,
       employee_id: previewEmployee.id,
       message: `${currentTemplate.name} preview dispatched to ${previewEmployee.name} (${previewEmployee.email})`,
       sent_at: new Date().toISOString(),
       status: 'sent',
-    }).then(() => {}).catch(() => {})
+    })).catch(() => {})
 
     toast.success(`Redirecting to Mail app for ${previewEmployee.name}`)
   }

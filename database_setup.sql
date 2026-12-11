@@ -136,11 +136,16 @@ CREATE TABLE IF NOT EXISTS employee_training_history (
   employee_id uuid NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
   training_id uuid NOT NULL REFERENCES trainings(id) ON DELETE RESTRICT,
   schedule_id uuid NOT NULL REFERENCES training_schedules(id) ON DELETE CASCADE,
-  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('completed','pending','overdue')),
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('completed','pending','overdue','rescheduled')),
   completed_on date,
   due_date date,
   UNIQUE(employee_id, schedule_id)
 );
+
+-- Ensure existing deployments allow 'rescheduled' status cleanly
+ALTER TABLE employee_training_history DROP CONSTRAINT IF EXISTS employee_training_history_status_check;
+ALTER TABLE employee_training_history ADD CONSTRAINT employee_training_history_status_check
+  CHECK (status IN ('completed','pending','overdue','rescheduled'));
 
 CREATE INDEX IF NOT EXISTS idx_history_employee ON employee_training_history(employee_id);
 CREATE INDEX IF NOT EXISTS idx_history_training ON employee_training_history(training_id);
@@ -328,6 +333,14 @@ BEGIN
       VALUES (v_employee_id, v_training_id, p_schedule_id, 'completed', v_scheduled_date, NULL)
       ON CONFLICT (employee_id, schedule_id)
       DO UPDATE SET status = 'completed', completed_on = v_scheduled_date, due_date = NULL;
+
+      -- Clear any prior pending or overdue records for the same employee & training
+      UPDATE employee_training_history
+      SET status = 'rescheduled', due_date = NULL
+      WHERE employee_id = v_employee_id
+        AND training_id = v_training_id
+        AND schedule_id <> p_schedule_id
+        AND status IN ('pending', 'overdue');
     ELSIF v_status = 'absent' THEN
       v_absent_count := v_absent_count + 1;
       INSERT INTO employee_training_history (employee_id, training_id, schedule_id, status, due_date)
