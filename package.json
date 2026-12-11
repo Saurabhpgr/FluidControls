@@ -55,5 +55,8 @@
     "tailwind-merge": "^3.7.0",
     "xlsx": "^0.18.5",
     "zod": "^3.25.76"
+  },
+  "allowScripts": {
+    "core-js": false
   }
 }
