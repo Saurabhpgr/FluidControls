@@ -17,7 +17,10 @@ import {
   Info,
   UserCheck,
   UserPlus,
-  Lock
+  Lock,
+  Trash2,
+  ArrowRightLeft,
+  Building2
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { logAudit } from '@/lib/audit'
@@ -95,6 +98,14 @@ export default function EmployeesPage() {
   const [deptForm, setDeptForm] = useState<DeptForm>(defaultDeptForm)
   const [saving, setSaving] = useState(false)
 
+  // Department member management & delete state
+  const [deptMemberSearch, setDeptMemberSearch] = useState('')
+  const [assignEmpId, setAssignEmpId] = useState('')
+  const [movingEmpId, setMovingEmpId] = useState<string | null>(null)
+  const [deleteEmpTarget, setDeleteEmpTarget] = useState<Employee | null>(null)
+  const [deleteDeptTarget, setDeleteDeptTarget] = useState<Department | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
   // Import State
   const [importFile, setImportFile] = useState<File | null>(null)
   const [parsedRows, setParsedRows] = useState<ParsedEmployeeRow[]>([])
@@ -117,9 +128,9 @@ export default function EmployeesPage() {
     setLoading(false)
   }
 
-  const openEmpCreate = () => {
+  const openEmpCreate = (prefillDeptId = '') => {
     setEditingEmp(null)
-    setEmpForm(defaultEmpForm)
+    setEmpForm({ ...defaultEmpForm, department_id: prefillDeptId })
     setEmpDialog(true)
   }
 
@@ -202,12 +213,18 @@ export default function EmployeesPage() {
   const openDeptCreate = () => {
     setEditingDept(null)
     setDeptForm(defaultDeptForm)
+    setDeptMemberSearch('')
+    setAssignEmpId('')
+    setMovingEmpId(null)
     setDeptDialog(true)
   }
 
   const openDeptEdit = (d: Department) => {
     setEditingDept(d)
     setDeptForm({ name: d.name })
+    setDeptMemberSearch('')
+    setAssignEmpId('')
+    setMovingEmpId(null)
     setDeptDialog(true)
   }
 
@@ -219,22 +236,141 @@ export default function EmployeesPage() {
     setSaving(true)
     try {
       if (editingDept) {
-        const { error } = await supabase.from('departments').update(deptForm).eq('id', editingDept.id)
+        const cleanName = deptForm.name.trim()
+        const { error } = await supabase.from('departments').update({ name: cleanName }).eq('id', editingDept.id)
         if (error) throw error
-        await logAudit({ action: 'department_updated', entity_type: 'department', entity_id: editingDept.id })
-        toast.success('Department updated')
+        setEditingDept({ ...editingDept, name: cleanName })
+        await logAudit({ action: 'department_updated', entity_type: 'department', entity_id: editingDept.id, details: { name: cleanName } })
+        toast.success('Department name updated')
       } else {
-        const { data, error } = await supabase.from('departments').insert(deptForm).select().single()
+        const { data, error } = await supabase.from('departments').insert({ name: deptForm.name.trim() }).select().single()
         if (error) throw error
-        await logAudit({ action: 'department_created', entity_type: 'department', entity_id: data.id })
+        await logAudit({ action: 'department_created', entity_type: 'department', entity_id: data.id, details: { name: data.name } })
         toast.success('Department created')
+        setDeptDialog(false)
       }
-      setDeptDialog(false)
       loadAll()
     } catch {
       toast.error('Failed to save department')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleAssignExistingToDept = async () => {
+    if (!editingDept || !assignEmpId) return
+    setSaving(true)
+    try {
+      const targetEmp = employees.find(e => e.id === assignEmpId)
+      const { error } = await supabase
+        .from('employees')
+        .update({ department_id: editingDept.id })
+        .eq('id', assignEmpId)
+      if (error) throw error
+      await logAudit({
+        action: 'employee_department_assigned',
+        entity_type: 'employee',
+        entity_id: assignEmpId,
+        details: { department_id: editingDept.id, department_name: editingDept.name },
+      })
+      toast.success(`Added ${targetEmp?.name || 'employee'} to ${editingDept.name}`)
+      setAssignEmpId('')
+      loadAll()
+    } catch {
+      toast.error('Failed to assign employee to department')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleMoveEmployeeDept = async (emp: Employee, newDeptId: string) => {
+    if (!newDeptId || newDeptId === emp.department_id) {
+      setMovingEmpId(null)
+      return
+    }
+    setSaving(true)
+    try {
+      const destDept = departments.find(d => d.id === newDeptId)
+      const { error } = await supabase
+        .from('employees')
+        .update({ department_id: newDeptId })
+        .eq('id', emp.id)
+      if (error) throw error
+      await logAudit({
+        action: 'employee_department_changed',
+        entity_type: 'employee',
+        entity_id: emp.id,
+        details: { from_department_id: emp.department_id, to_department_id: newDeptId },
+      })
+      toast.success(`Moved ${emp.name} to ${destDept?.name || 'selected department'}`)
+      setMovingEmpId(null)
+      loadAll()
+    } catch {
+      toast.error('Failed to move employee to another department')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDeleteEmployee = async () => {
+    if (!deleteEmpTarget) return
+    setDeleting(true)
+    try {
+      const { error } = await supabase.from('employees').delete().eq('id', deleteEmpTarget.id)
+      if (error) throw error
+      await logAudit({
+        action: 'employee_deleted',
+        entity_type: 'employee',
+        entity_id: deleteEmpTarget.id,
+        details: { name: deleteEmpTarget.name, code: deleteEmpTarget.employee_code },
+      })
+      toast.success(`Deleted ${deleteEmpTarget.name} (${deleteEmpTarget.employee_code})`)
+      setDeleteEmpTarget(null)
+      loadAll()
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Failed to delete employee'
+      toast.error(msg)
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const handleDeleteDepartment = async () => {
+    if (!deleteDeptTarget) return
+    const assignedEmps = employees.filter(e => e.department_id === deleteDeptTarget.id)
+    if (assignedEmps.length > 0) {
+      toast.error(`Move or delete the ${assignedEmps.length} employee(s) in "${deleteDeptTarget.name}" first.`)
+      setDeleteDeptTarget(null)
+      return
+    }
+    setDeleting(true)
+    try {
+      const { error } = await supabase.from('departments').delete().eq('id', deleteDeptTarget.id)
+      if (error) {
+        if (error.code === '23503') {
+          toast.error('Cannot delete department because existing training schedules reference it.')
+          return
+        }
+        throw error
+      }
+      await logAudit({
+        action: 'department_deleted',
+        entity_type: 'department',
+        entity_id: deleteDeptTarget.id,
+        details: { name: deleteDeptTarget.name },
+      })
+      toast.success(`Deleted department "${deleteDeptTarget.name}"`)
+      if (editingDept?.id === deleteDeptTarget.id) {
+        setDeptDialog(false)
+        setEditingDept(null)
+      }
+      setDeleteDeptTarget(null)
+      loadAll()
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Failed to delete department'
+      toast.error(msg)
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -569,7 +705,7 @@ export default function EmployeesPage() {
           </DropdownMenu>
 
           {/* Add Employee Button */}
-          <Button size="sm" onClick={openEmpCreate} className="h-9">
+          <Button size="sm" onClick={() => openEmpCreate()} className="h-9">
             <Plus className="h-4 w-4 mr-1" /> Add Employee
           </Button>
         </div>
@@ -685,7 +821,16 @@ export default function EmployeesPage() {
                                 onClick={() => toggleEmpActive(emp)}
                                 title={emp.is_active ? 'Deactivate Employee' : 'Activate Employee'}
                               >
-                                <Power className={`h-4 w-4 ${emp.is_active ? 'text-red-500' : 'text-emerald-500'}`} />
+                                <Power className={`h-4 w-4 ${emp.is_active ? 'text-amber-600' : 'text-emerald-500'}`} />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-red-500 hover:text-red-700 hover:bg-red-50"
+                                onClick={() => setDeleteEmpTarget(emp)}
+                                title="Delete Employee"
+                              >
+                                <Trash2 className="h-4 w-4" />
                               </Button>
                             </div>
                           </td>
@@ -732,25 +877,67 @@ export default function EmployeesPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {departments.map(d => (
+                    {departments.map(d => {
+                      const deptEmps = employees.filter(e => e.department_id === d.id)
+                      const activeCount = deptEmps.filter(e => e.is_active).length
+                      const inactiveCount = deptEmps.length - activeCount
+                      return (
                       <tr key={d.id}>
-                        <td className="font-medium">{d.name}</td>
+                        <td className="font-medium">
+                          <button
+                            type="button"
+                            onClick={() => openDeptEdit(d)}
+                            className="text-left hover:text-primary hover:underline flex items-center gap-2"
+                          >
+                            <Building2 className="h-4 w-4 text-muted-foreground" />
+                            <span>{d.name}</span>
+                          </button>
+                        </td>
                         <td className="text-xs text-muted-foreground">
-                          {employees.filter(e => e.department_id === d.id && e.is_active).length} active staff
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <Badge variant="outline" className="text-[11px] bg-emerald-50/70 text-emerald-700 border-emerald-200">
+                              {activeCount} active
+                            </Badge>
+                            {inactiveCount > 0 && (
+                              <Badge variant="secondary" className="text-[11px]">
+                                {inactiveCount} inactive
+                              </Badge>
+                            )}
+                          </div>
                         </td>
                         <td>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8"
-                            onClick={() => openDeptEdit(d)}
-                            title="Edit Department Name"
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </Button>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-8 text-xs"
+                              onClick={() => openDeptEdit(d)}
+                              title="Manage Department & Employees"
+                            >
+                              <Users className="h-3.5 w-3.5 mr-1.5 text-primary" /> Manage ({deptEmps.length})
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={() => openDeptEdit(d)}
+                              title="Edit Department"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8 text-red-500 hover:text-red-700 hover:bg-red-50"
+                              onClick={() => setDeleteDeptTarget(d)}
+                              title="Delete Department"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
                         </td>
                       </tr>
-                    ))}
+                    )})}
                   </tbody>
                 </table>
               </div>
@@ -1036,26 +1223,310 @@ export default function EmployeesPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Department Dialog */}
+      {/* Department Add / Manage Dialog */}
       <Dialog open={deptDialog} onOpenChange={setDeptDialog}>
-        <DialogContent className="sm:max-w-sm">
+        <DialogContent className={editingDept ? 'sm:max-w-2xl max-h-[90vh] flex flex-col' : 'sm:max-w-sm'}>
           <DialogHeader>
-            <DialogTitle>{editingDept ? 'Edit Department' : 'Add Department'}</DialogTitle>
+            <DialogTitle className="flex items-center gap-2">
+              <Building2 className="h-5 w-5 text-primary" />
+              {editingDept ? `Manage Department — ${editingDept.name}` : 'Add Department'}
+            </DialogTitle>
           </DialogHeader>
-          <div className="space-y-1.5">
-            <Label>Department Name *</Label>
-            <Input
-              placeholder="e.g. Operations"
-              value={deptForm.name}
-              onChange={e => setDeptForm({ name: e.target.value })}
-            />
-          </div>
+
+          {!editingDept ? (
+            <>
+              <div className="space-y-1.5">
+                <Label>Department Name *</Label>
+                <Input
+                  placeholder="e.g. Operations"
+                  value={deptForm.name}
+                  onChange={e => setDeptForm({ name: e.target.value })}
+                />
+              </div>
+              <DialogFooter className="gap-2">
+                <Button variant="outline" onClick={() => setDeptDialog(false)}>
+                  Cancel
+                </Button>
+                <Button onClick={handleSaveDept} disabled={saving}>
+                  {saving ? 'Saving…' : 'Add Department'}
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (() => {
+            const deptMembers = employees.filter(e => e.department_id === editingDept.id)
+            const filteredMembers = deptMembers.filter(e => {
+              const q = deptMemberSearch.toLowerCase().trim()
+              if (!q) return true
+              return (
+                e.name.toLowerCase().includes(q) ||
+                e.employee_code.toLowerCase().includes(q) ||
+                e.email.toLowerCase().includes(q) ||
+                e.designation.toLowerCase().includes(q)
+              )
+            })
+            const assignableEmployees = employees.filter(e => e.department_id !== editingDept.id)
+            const otherDepartments = departments.filter(d => d.id !== editingDept.id)
+
+            return (
+              <div className="flex-1 overflow-y-auto space-y-5 pr-1">
+                {/* Rename Department */}
+                <div className="p-3.5 rounded-xl bg-muted/40 border space-y-2">
+                  <Label className="text-xs font-semibold">Department Name *</Label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <Input
+                      placeholder="e.g. Operations"
+                      value={deptForm.name}
+                      onChange={e => setDeptForm({ name: e.target.value })}
+                      className="flex-1 bg-background"
+                    />
+                    <Button size="sm" onClick={handleSaveDept} disabled={saving} className="sm:w-auto">
+                      {saving ? 'Saving…' : 'Save Name'}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Add / Assign Employees into this Department */}
+                <div className="p-3.5 rounded-xl border bg-background space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-foreground">Add Employees to {editingDept.name}</p>
+                      <p className="text-[11px] text-muted-foreground">Create a new employee directly here or transfer an existing employee</p>
+                    </div>
+                    <Button size="sm" onClick={() => openEmpCreate(editingDept.id)} className="h-8 text-xs flex-shrink-0">
+                      <UserPlus className="h-3.5 w-3.5 mr-1.5" /> New Employee
+                    </Button>
+                  </div>
+
+                  {assignableEmployees.length > 0 && (
+                    <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t">
+                      <Select value={assignEmpId} onValueChange={setAssignEmpId}>
+                        <SelectTrigger className="h-9 text-xs flex-1">
+                          <SelectValue placeholder="Select existing employee from another department…" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {assignableEmployees.map(emp => (
+                            <SelectItem key={emp.id} value={emp.id}>
+                              {emp.name} ({emp.employee_code}) — {emp.departments?.name || 'Unassigned'}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!assignEmpId || saving}
+                        onClick={handleAssignExistingToDept}
+                        className="h-9 text-xs border-primary/40 text-primary hover:bg-primary/5"
+                      >
+                        <Plus className="h-3.5 w-3.5 mr-1" /> Add to Dept
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Department Members List */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Department Employees ({deptMembers.length})
+                    </Label>
+                    {deptMembers.length > 0 && (
+                      <div className="relative w-full sm:w-56">
+                        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                        <Input
+                          placeholder="Search member…"
+                          value={deptMemberSearch}
+                          onChange={e => setDeptMemberSearch(e.target.value)}
+                          className="pl-8 h-8 text-xs"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {filteredMembers.length === 0 ? (
+                    <div className="border border-dashed rounded-xl py-8 text-center text-xs text-muted-foreground">
+                      {deptMembers.length === 0
+                        ? `No employees in ${editingDept.name} yet. Click "New Employee" or assign an existing employee above.`
+                        : 'No members match your search.'}
+                    </div>
+                  ) : (
+                    <div className="border rounded-xl divide-y max-h-64 overflow-y-auto">
+                      {filteredMembers.map(emp => (
+                        <div key={emp.id} className="p-2.5 sm:p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-muted/30">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">
+                                {emp.employee_code}
+                              </Badge>
+                              <span className="font-medium text-xs sm:text-sm truncate">{emp.name}</span>
+                              <Badge variant={emp.is_active ? 'success' : 'secondary'} className="text-[10px] px-1.5 py-0">
+                                {emp.is_active ? 'Active' : 'Inactive'}
+                              </Badge>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                              {emp.designation} · {emp.email}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            {movingEmpId === emp.id ? (
+                              <div className="flex items-center gap-1">
+                                <Select
+                                  value=""
+                                  onValueChange={targetDeptId => handleMoveEmployeeDept(emp, targetDeptId)}
+                                >
+                                  <SelectTrigger className="h-7 w-40 text-[11px]">
+                                    <SelectValue placeholder="Move to dept…" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {otherDepartments.map(d => (
+                                      <SelectItem key={d.id} value={d.id}>
+                                        {d.name}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7"
+                                  onClick={() => setMovingEmpId(null)}
+                                  title="Cancel move"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            ) : (
+                              <>
+                                {otherDepartments.length > 0 && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 px-2 text-[11px]"
+                                    onClick={() => setMovingEmpId(emp.id)}
+                                    title="Move / Remove from this department"
+                                  >
+                                    <ArrowRightLeft className="h-3 w-3 mr-1" /> Move
+                                  </Button>
+                                )}
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-slate-600 hover:text-primary"
+                                  onClick={() => openEmpEdit(emp)}
+                                  title="Edit Employee"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7"
+                                  onClick={() => toggleEmpActive(emp)}
+                                  title={emp.is_active ? 'Deactivate Employee' : 'Activate Employee'}
+                                >
+                                  <Power className={`h-3.5 w-3.5 ${emp.is_active ? 'text-amber-600' : 'text-emerald-500'}`} />
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-7 w-7 text-red-500 hover:text-red-700 hover:bg-red-50"
+                                  onClick={() => setDeleteEmpTarget(emp)}
+                                  title="Delete Employee"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <DialogFooter className="gap-2 pt-2 border-t flex-col-reverse sm:flex-row sm:justify-between">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-red-600 border-red-200 hover:bg-red-50"
+                    onClick={() => setDeleteDeptTarget(editingDept)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Delete Department
+                  </Button>
+                  <Button variant="outline" onClick={() => setDeptDialog(false)}>
+                    Done
+                  </Button>
+                </DialogFooter>
+              </div>
+            )
+          })()}
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm Delete Employee Dialog */}
+      <Dialog open={Boolean(deleteEmpTarget)} onOpenChange={open => { if (!open) setDeleteEmpTarget(null) }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-600">
+              <Trash2 className="h-5 w-5" />
+              Delete Employee Permanently?
+            </DialogTitle>
+          </DialogHeader>
+          {deleteEmpTarget && (
+            <div className="space-y-3 text-xs sm:text-sm">
+              <p className="text-muted-foreground">
+                You are about to permanently delete <strong>{deleteEmpTarget.name}</strong> (
+                <span className="font-mono">{deleteEmpTarget.employee_code}</span>).
+              </p>
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                Deleting permanently removes their attendance and training history records. If you need to keep their audit history, cancel and use <strong>Deactivate</strong> instead.
+              </div>
+            </div>
+          )}
           <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setDeptDialog(false)}>
+            <Button variant="outline" onClick={() => setDeleteEmpTarget(null)} disabled={deleting}>
               Cancel
             </Button>
-            <Button onClick={handleSaveDept} disabled={saving}>
-              {saving ? 'Saving…' : editingDept ? 'Save' : 'Add Department'}
+            <Button variant="destructive" onClick={handleDeleteEmployee} disabled={deleting}>
+              {deleting ? 'Deleting…' : 'Delete Employee'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm Delete Department Dialog */}
+      <Dialog open={Boolean(deleteDeptTarget)} onOpenChange={open => { if (!open) setDeleteDeptTarget(null) }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-600">
+              <Trash2 className="h-5 w-5" />
+              Delete Department?
+            </DialogTitle>
+          </DialogHeader>
+          {deleteDeptTarget && (
+            <div className="space-y-3 text-xs sm:text-sm">
+              <p className="text-muted-foreground">
+                Are you sure you want to delete the <strong>{deleteDeptTarget.name}</strong> department?
+              </p>
+              {employees.filter(e => e.department_id === deleteDeptTarget.id).length > 0 && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs">
+                  This department still has{' '}
+                  <strong>{employees.filter(e => e.department_id === deleteDeptTarget.id).length}</strong> employee(s). Move or delete them before deleting this department.
+                </div>
+              )}
+            </div>
+          )}
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setDeleteDeptTarget(null)} disabled={deleting}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleDeleteDepartment}
+              disabled={deleting}
+            >
+              {deleting ? 'Deleting…' : 'Delete Department'}
             </Button>
           </DialogFooter>
         </DialogContent>
