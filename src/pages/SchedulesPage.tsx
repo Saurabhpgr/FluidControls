@@ -116,7 +116,7 @@ export default function SchedulesPage() {
         .from('training_schedules')
         .select('*, trainings(name, frequency, description), departments(name)')
         .order('scheduled_date', { ascending: false }),
-      supabase.from('trainings').select('*').eq('is_active', true).order('name'),
+      supabase.from('trainings').select('*').order('name'),
       supabase.from('departments').select('*').order('name'),
       supabase.from('employees').select('*, departments(name)').eq('is_active', true).order('name'),
     ])
@@ -136,8 +136,26 @@ export default function SchedulesPage() {
     setDialogOpen(true)
   }
 
-  const openEdit = (s: TrainingSchedule) => {
+  const openEdit = async (s: TrainingSchedule) => {
     setEditing(s)
+    setEventDetailOpen(false)
+    setDialogOpen(true)
+
+    // Pre-populate currently enrolled employees from schedule_employees
+    const { data: seRows } = await supabase
+      .from('schedule_employees')
+      .select('employee_id')
+      .eq('schedule_id', s.id)
+
+    let preselectedIds = (seRows || []).map(r => r.employee_id)
+    if (preselectedIds.length === 0) {
+      if (s.group_type === 'all') {
+        preselectedIds = employees.map(e => e.id)
+      } else if (s.group_type === 'department' && s.department_id) {
+        preselectedIds = employees.filter(e => e.department_id === s.department_id).map(e => e.id)
+      }
+    }
+
     setForm({
       training_id: s.training_id,
       scheduled_date: s.scheduled_date,
@@ -146,10 +164,8 @@ export default function SchedulesPage() {
       department_id: s.department_id || '',
       status: s.status,
       notes: s.notes || '',
-      selected_employees: [],
+      selected_employees: preselectedIds,
     })
-    setEventDetailOpen(false)
-    setDialogOpen(true)
   }
 
   const openEventDetails = async (schedule: TrainingSchedule) => {
@@ -213,6 +229,80 @@ export default function SchedulesPage() {
     return []
   }
 
+  const syncScheduleRoster = async (
+    scheduleId: string,
+    trainingId: string,
+    scheduledDate: string,
+    resolved: Employee[]
+  ) => {
+    const resolvedIds = resolved.map(e => e.id)
+    const resolvedSet = new Set(resolvedIds)
+    const dueDate = new Date(new Date(scheduledDate).getTime() + 7 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .split('T')[0]
+
+    const [{ data: existingSe }, { data: existingAtt }, { data: existingHist }] = await Promise.all([
+      supabase.from('schedule_employees').select('employee_id').eq('schedule_id', scheduleId),
+      supabase.from('attendance').select('employee_id').eq('schedule_id', scheduleId),
+      supabase.from('employee_training_history').select('employee_id').eq('schedule_id', scheduleId),
+    ])
+
+    const existingSeSet = new Set((existingSe || []).map(r => r.employee_id))
+    const existingAttSet = new Set((existingAtt || []).map(r => r.employee_id))
+    const existingHistSet = new Set((existingHist || []).map(r => r.employee_id))
+
+    const toAddSe = resolvedIds.filter(id => !existingSeSet.has(id))
+    const toAddAtt = resolvedIds.filter(id => !existingAttSet.has(id))
+    const toAddHist = resolvedIds.filter(id => !existingHistSet.has(id))
+    const toRemove = Array.from(existingSeSet).filter(id => !resolvedSet.has(id))
+
+    if (toAddSe.length > 0) {
+      const { error: seErr } = await supabase
+        .from('schedule_employees')
+        .upsert(
+          toAddSe.map(id => ({ schedule_id: scheduleId, employee_id: id })),
+          { onConflict: 'schedule_id,employee_id', ignoreDuplicates: true }
+        )
+      if (seErr) throw seErr
+    }
+
+    if (toAddAtt.length > 0) {
+      const { error: attErr } = await supabase
+        .from('attendance')
+        .upsert(
+          toAddAtt.map(id => ({ schedule_id: scheduleId, employee_id: id, attendance_status: 'not_marked' })),
+          { onConflict: 'schedule_id,employee_id', ignoreDuplicates: true }
+        )
+      if (attErr) throw attErr
+    }
+
+    if (toAddHist.length > 0) {
+      const { error: histErr } = await supabase
+        .from('employee_training_history')
+        .upsert(
+          toAddHist.map(id => ({
+            employee_id: id,
+            training_id: trainingId,
+            schedule_id: scheduleId,
+            status: 'pending',
+            due_date: dueDate,
+          })),
+          { onConflict: 'employee_id,schedule_id', ignoreDuplicates: true }
+        )
+      if (histErr) throw histErr
+    }
+
+    if (toRemove.length > 0) {
+      await Promise.all([
+        supabase.from('schedule_employees').delete().eq('schedule_id', scheduleId).in('employee_id', toRemove),
+        supabase.from('attendance').delete().eq('schedule_id', scheduleId).in('employee_id', toRemove),
+        supabase.from('employee_training_history').delete().eq('schedule_id', scheduleId).in('employee_id', toRemove),
+      ])
+    }
+
+    return { added: toAddSe.length, removed: toRemove.length }
+  }
+
   const handleSave = async () => {
     if (!form.training_id) {
       toast.error('Please select a training course')
@@ -248,38 +338,34 @@ export default function SchedulesPage() {
       }
 
       let scheduleId: string
+      const resolved = resolveEmployees()
 
       if (editing) {
         const { error } = await supabase.from('training_schedules').update(payload).eq('id', editing.id)
         if (error) throw error
         scheduleId = editing.id
-        await logAudit({ action: 'schedule_updated', entity_type: 'training_schedule', entity_id: editing.id, details: payload })
-        toast.success('Training schedule updated')
+
+        const { added, removed } = await syncScheduleRoster(
+          scheduleId,
+          form.training_id,
+          form.scheduled_date,
+          resolved
+        )
+
+        await logAudit({
+          action: 'schedule_updated',
+          entity_type: 'training_schedule',
+          entity_id: editing.id,
+          details: { ...payload, employee_count: resolved.length, added, removed },
+        })
+        toast.success(`Schedule updated (${resolved.length} enrolled${added ? `, +${added} added` : ''}${removed ? `, -${removed} removed` : ''})`)
       } else {
         const { data, error } = await supabase.from('training_schedules').insert(payload).select().single()
         if (error) throw error
         scheduleId = data.id
 
-        const resolved = resolveEmployees()
         if (resolved.length > 0) {
-          const seRows = resolved.map(e => ({ schedule_id: scheduleId, employee_id: e.id }))
-          await supabase.from('schedule_employees').insert(seRows)
-
-          const attRows = resolved.map(e => ({
-            schedule_id: scheduleId,
-            employee_id: e.id,
-            attendance_status: 'not_marked',
-          }))
-          await supabase.from('attendance').insert(attRows)
-
-          const histRows = resolved.map(e => ({
-            employee_id: e.id,
-            training_id: form.training_id,
-            schedule_id: scheduleId,
-            status: 'pending',
-            due_date: new Date(new Date(form.scheduled_date).getTime() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-          }))
-          await supabase.from('employee_training_history').insert(histRows)
+          await syncScheduleRoster(scheduleId, form.training_id, form.scheduled_date, resolved)
         }
 
         await logAudit({
@@ -1096,9 +1182,13 @@ export default function SchedulesPage() {
               <Select value={form.training_id} onValueChange={v => setForm(f => ({ ...f, training_id: v }))}>
                 <SelectTrigger><SelectValue placeholder="Select course…" /></SelectTrigger>
                 <SelectContent>
-                  {trainings.map(t => (
-                    <SelectItem key={t.id} value={t.id}>{t.name} ({t.frequency})</SelectItem>
-                  ))}
+                  {trainings
+                    .filter(t => t.is_active || t.id === form.training_id)
+                    .map(t => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.name} ({t.frequency}){!t.is_active ? ' [Inactive]' : ''}
+                      </SelectItem>
+                    ))}
                 </SelectContent>
               </Select>
             </div>

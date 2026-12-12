@@ -190,31 +190,79 @@ hr@fluidcontrol.com`,
   },
 ]
 
+type MailProvider = 'gmail' | 'outlook' | 'mailto'
+
 function buildMailtoUrl(to: string, bcc: string, subject: string, body: string): string {
-  const params: string[] = []
-  if (bcc) {
-    params.push(`bcc=${encodeURIComponent(bcc)}`)
-  }
-  if (subject) {
-    params.push(`subject=${encodeURIComponent(subject)}`)
-  }
-  if (body) {
-    params.push(`body=${encodeURIComponent(body)}`)
-  }
-  
   const cleanTo = to ? to.trim() : ''
-  const qs = params.length > 0 ? `?${params.join('&')}` : ''
-  return `mailto:${cleanTo}${qs}`
+  const buildQs = (bodyText: string) => {
+    const params: string[] = []
+    if (bcc) params.push(`bcc=${encodeURIComponent(bcc)}`)
+    if (subject) params.push(`subject=${encodeURIComponent(subject)}`)
+    if (bodyText) params.push(`body=${encodeURIComponent(bodyText)}`)
+    return params.length > 0 ? `?${params.join('&')}` : ''
+  }
+
+  let url = `mailto:${cleanTo}${buildQs(body)}`
+  // Windows/browsers silently drop mailto: URLs longer than ~2000 chars
+  if (url.length > 1900 && body.length > 200) {
+    try {
+      navigator.clipboard?.writeText(body)
+    } catch {
+      // ignore clipboard errors
+    }
+    const suffix = '\n\n[Full message copied to clipboard — press Ctrl+V if truncated]'
+    let trimmedBody = body.slice(0, 700)
+    url = `mailto:${cleanTo}${buildQs(trimmedBody + suffix)}`
+    while (url.length > 1900 && trimmedBody.length > 100) {
+      trimmedBody = trimmedBody.slice(0, Math.floor(trimmedBody.length * 0.7))
+      url = `mailto:${cleanTo}${buildQs(trimmedBody + suffix)}`
+    }
+  }
+  return url
 }
 
-function dispatchMailto(to: string, bcc: string, subject: string, body: string) {
-  const url = buildMailtoUrl(to, bcc, subject, body)
-  try {
-    window.location.href = url
-  } catch {
+function buildWebmailUrl(provider: 'gmail' | 'outlook', to: string, bcc: string, subject: string, body: string): string {
+  const cleanTo = to ? to.trim() : ''
+  const params = new URLSearchParams()
+
+  if (provider === 'gmail') {
+    params.set('view', 'cm')
+    params.set('fs', '1')
+    if (cleanTo) params.set('to', cleanTo)
+    if (bcc) params.set('bcc', bcc)
+    if (subject) params.set('su', subject)
+    if (body) params.set('body', body)
+    return `https://mail.google.com/mail/?${params.toString()}`
+  }
+
+  if (cleanTo) params.set('to', cleanTo)
+  if (bcc) params.set('bcc', bcc)
+  if (subject) params.set('subject', subject)
+  if (body) params.set('body', body)
+  return `https://outlook.office.com/mail/deeplink/compose?${params.toString()}`
+}
+
+function dispatchEmail(provider: MailProvider, to: string, bcc: string, subject: string, body: string) {
+  if (provider === 'mailto') {
+    const url = buildMailtoUrl(to, bcc, subject, body)
     const link = document.createElement('a')
     link.href = url
-    link.target = '_self'
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    return
+  }
+
+  const webUrl = buildWebmailUrl(provider, to, bcc, subject, body)
+  const opened = window.open(webUrl, '_blank', 'noopener,noreferrer')
+  if (!opened) {
+    // Fallback if popup was blocked: open via anchor or current tab redirect
+    const link = document.createElement('a')
+    link.href = webUrl
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    link.style.display = 'none'
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
@@ -231,6 +279,24 @@ export default function NotificationsPage() {
   const [selectedTemplate, setSelectedTemplate] = useState<EmailTemplateType>('invitation')
   const [audienceFilter, setAudienceFilter] = useState<string>('all')
   const [search, setSearch] = useState<string>('')
+  const [mailProvider, setMailProvider] = useState<MailProvider>(() => {
+    try {
+      const saved = localStorage.getItem('fluidcontrol_mail_provider')
+      if (saved === 'gmail' || saved === 'outlook' || saved === 'mailto') return saved
+    } catch {
+      // ignore storage errors
+    }
+    return 'gmail'
+  })
+
+  const handleMailProviderChange = (provider: MailProvider) => {
+    setMailProvider(provider)
+    try {
+      localStorage.setItem('fluidcontrol_mail_provider', provider)
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   // Preview Dialog State
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -362,19 +428,24 @@ export default function NotificationsPage() {
   }
 
   const handleOpenMassBcc = () => {
-    const emails = filteredEmployees.map(e => e.employee.email).filter(Boolean)
+    const emails = Array.from(new Set(filteredEmployees.map(e => e.employee.email).filter(Boolean)))
     if (emails.length === 0) {
       toast.error('No employee emails selected')
       return
     }
-    const sampleMsg = renderMessageForEmployee(filteredEmployees[0]?.employee || ({ name: 'Team Member' } as Employee))
-    dispatchMailto('', emails.join(','), sampleMsg.subject, sampleMsg.body)
-    toast.success(`Redirecting to Mail client with ${emails.length} BCC recipient(s)...`)
+    const sampleMsg = renderMessageForEmployee({ name: 'Team Member' } as Employee)
+    dispatchEmail(mailProvider, '', emails.join(','), sampleMsg.subject, sampleMsg.body)
+    const label = mailProvider === 'gmail' ? 'Gmail' : mailProvider === 'outlook' ? 'Outlook Web' : 'Mail app'
+    toast.success(`Opening ${label} with ${emails.length} BCC recipient(s)...`)
   }
 
   const handleSendIndividual = (emp: Employee) => {
+    if (!emp.email) {
+      toast.error(`No email address found for ${emp.name}`)
+      return
+    }
     const { subject, body } = renderMessageForEmployee(emp)
-    dispatchMailto(emp.email, '', subject, body)
+    dispatchEmail(mailProvider, emp.email, '', subject, body)
 
     void Promise.resolve(supabase.from('notifications').insert({
       type: selectedTemplate === 'escalation' ? 'overdue' : selectedTemplate === 'invitation' ? 'new_training_assigned' : 'reminder',
@@ -385,7 +456,8 @@ export default function NotificationsPage() {
       status: 'sent',
     })).catch(() => {})
 
-    toast.success(`Redirecting to Mail app for ${emp.name}`)
+    const label = mailProvider === 'gmail' ? 'Gmail' : mailProvider === 'outlook' ? 'Outlook Web' : 'Mail app'
+    toast.success(`Redirecting to ${label} for ${emp.name}`)
   }
 
   const openPreview = (emp?: Employee) => {
@@ -409,7 +481,7 @@ export default function NotificationsPage() {
   const handleSendFromPreview = () => {
     if (!previewEmployee) return
     setPreviewOpen(false)
-    dispatchMailto(previewEmployee.email, '', customSubject, customBody)
+    dispatchEmail(mailProvider, previewEmployee.email, '', customSubject, customBody)
 
     void Promise.resolve(supabase.from('notifications').insert({
       type: selectedTemplate === 'escalation' ? 'overdue' : selectedTemplate === 'invitation' ? 'new_training_assigned' : 'reminder',
@@ -420,7 +492,8 @@ export default function NotificationsPage() {
       status: 'sent',
     })).catch(() => {})
 
-    toast.success(`Redirecting to Mail app for ${previewEmployee.name}`)
+    const label = mailProvider === 'gmail' ? 'Gmail' : mailProvider === 'outlook' ? 'Outlook Web' : 'Mail app'
+    toast.success(`Redirecting to ${label} for ${previewEmployee.name}`)
   }
 
   return (
@@ -432,6 +505,16 @@ export default function NotificationsPage() {
           <p className="page-subtitle">Targeted notifications, schedule invitations, assessment links, and escalations</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Select value={mailProvider} onValueChange={v => handleMailProviderChange(v as MailProvider)}>
+            <SelectTrigger className="w-[155px] h-9 text-xs bg-white border-slate-300" title="Choose how mail links open">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="gmail">Open via: Gmail</SelectItem>
+              <SelectItem value="outlook">Open via: Outlook Web</SelectItem>
+              <SelectItem value="mailto">Open via: Mail App</SelectItem>
+            </SelectContent>
+          </Select>
           <Button
             variant="outline"
             size="sm"
@@ -445,7 +528,7 @@ export default function NotificationsPage() {
             variant="outline"
             size="sm"
             onClick={handleOpenMassBcc}
-            title="Open Mass BCC in Default Mail Client"
+            title="Open Mass BCC in Mail"
             className="flex-1 sm:flex-none border-slate-300 hover:bg-slate-100"
           >
             <ExternalLink className="h-4 w-4 text-blue-600 mr-1.5" /> Open Mass BCC
@@ -644,7 +727,7 @@ export default function NotificationsPage() {
                             variant="outline"
                             className="h-8 text-xs text-primary border-primary/30 hover:bg-primary/5"
                             onClick={() => handleSendIndividual(item.employee)}
-                            title="Send email via default Mail App"
+                            title={`Send email via ${mailProvider === 'gmail' ? 'Gmail' : mailProvider === 'outlook' ? 'Outlook Web' : 'Mail App'}`}
                           >
                             <Send className="h-3.5 w-3.5 mr-1" /> Send Alert
                           </Button>
@@ -729,7 +812,7 @@ export default function NotificationsPage() {
                   Close
                 </Button>
                 <Button size="sm" onClick={handleSendFromPreview} className="bg-primary text-white">
-                  <Send className="h-3.5 w-3.5 mr-1.5" /> Send in Mail App
+                  <Send className="h-3.5 w-3.5 mr-1.5" /> Open in {mailProvider === 'gmail' ? 'Gmail' : mailProvider === 'outlook' ? 'Outlook' : 'Mail App'}
                 </Button>
               </div>
             </div>

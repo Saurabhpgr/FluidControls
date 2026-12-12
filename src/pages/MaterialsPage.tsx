@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Plus, FolderOpen, Trash2, ExternalLink, Upload, Download, Link } from 'lucide-react'
+import { Plus, FolderOpen, Trash2, ExternalLink, Upload, Link } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { logAudit } from '@/lib/audit'
 import { Button } from '@/components/ui/button'
@@ -29,24 +29,44 @@ const RESOURCE_COLORS: Record<ResourceType, string> = {
 export default function MaterialsPage() {
   const [trainings, setTrainings] = useState<Training[]>([])
   const [materials, setMaterials] = useState<TrainingMaterial[]>([])
-  const [selectedTrainingId, setSelectedTrainingId] = useState('')
+  const [selectedTrainingId, setSelectedTrainingId] = useState('all')
   const [dialog, setDialog] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [form, setForm] = useState({ title: '', file_url: '', resource_type: 'pdf' as ResourceType })
+  const [form, setForm] = useState({ training_id: '', title: '', file_url: '', resource_type: 'pdf' as ResourceType })
   const [fileToUpload, setFileToUpload] = useState<File | null>(null)
 
   useEffect(() => { loadTrainings() }, [])
   useEffect(() => { if (selectedTrainingId) loadMaterials(selectedTrainingId) }, [selectedTrainingId])
 
   const loadTrainings = async () => {
-    const { data } = await supabase.from('trainings').select('*').eq('is_active', true).order('name')
+    const { data } = await supabase.from('trainings').select('*').order('name')
     setTrainings(data || [])
   }
 
   const loadMaterials = async (trainingId: string) => {
-    const { data } = await supabase.from('training_materials').select('*').eq('training_id', trainingId).order('uploaded_at', { ascending: false })
-    setMaterials((data || []) as TrainingMaterial[])
+    let query = supabase
+      .from('training_materials')
+      .select('*, trainings(name)')
+      .order('uploaded_at', { ascending: false })
+
+    if (trainingId && trainingId !== 'all') {
+      query = query.eq('training_id', trainingId)
+    }
+
+    const { data } = await query
+    setMaterials((data || []) as unknown as TrainingMaterial[])
+  }
+
+  const openAddDialog = () => {
+    setFileToUpload(null)
+    setForm({
+      training_id: selectedTrainingId === 'all' ? '' : selectedTrainingId,
+      title: '',
+      file_url: '',
+      resource_type: 'pdf',
+    })
+    setDialog(true)
   }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -60,6 +80,8 @@ export default function MaterialsPage() {
   }
 
   const handleSave = async () => {
+    const targetTrainingId = form.training_id || (selectedTrainingId !== 'all' ? selectedTrainingId : '')
+    if (!targetTrainingId) { toast.error('Please select a training program'); return }
     if (!form.title) { toast.error('Title is required'); return }
     if (!form.file_url && !fileToUpload && form.resource_type !== 'link') { toast.error('Please provide a file or URL'); return }
     if (form.resource_type === 'link' && !form.file_url) { toast.error('Please enter a URL'); return }
@@ -71,7 +93,7 @@ export default function MaterialsPage() {
       if (fileToUpload) {
         setUploading(true)
         const cleanName = fileToUpload.name.replace(/[^a-zA-Z0-9._-]/g, '_')
-        const storagePath = `${selectedTrainingId}/${Date.now()}_${cleanName}`
+        const storagePath = `${targetTrainingId}/${Date.now()}_${cleanName}`
         
         const { error: uploadError } = await supabase.storage
           .from('training-materials')
@@ -106,7 +128,7 @@ export default function MaterialsPage() {
       }
 
       const payload = { 
-        training_id: selectedTrainingId, 
+        training_id: targetTrainingId, 
         title: form.title, 
         file_url: fileUrl, 
         resource_type: form.resource_type 
@@ -126,7 +148,7 @@ export default function MaterialsPage() {
       toast.success('Material added successfully')
       setDialog(false)
       setFileToUpload(null)
-      setForm({ title: '', file_url: '', resource_type: 'pdf' })
+      setForm({ training_id: '', title: '', file_url: '', resource_type: 'pdf' })
       loadMaterials(selectedTrainingId)
     } catch (e: unknown) {
       console.error(e)
@@ -159,11 +181,16 @@ export default function MaterialsPage() {
       <Card>
         <CardContent className="pt-6">
           <div className="max-w-md space-y-1.5">
-            <Label>Select Training Program</Label>
+            <Label>Select Training Program ({trainings.length} total)</Label>
             <Select value={selectedTrainingId} onValueChange={setSelectedTrainingId}>
               <SelectTrigger><SelectValue placeholder="Choose a training…" /></SelectTrigger>
               <SelectContent>
-                {trainings.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
+                <SelectItem value="all">All Training Programs ({trainings.length})</SelectItem>
+                {trainings.map(t => (
+                  <SelectItem key={t.id} value={t.id}>
+                    {t.name}{!t.is_active ? ' (Inactive)' : ''}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -173,20 +200,21 @@ export default function MaterialsPage() {
       {selectedTrainingId && (
         <Card>
           <CardHeader className="flex-row items-center justify-between pb-4">
-            <CardTitle>Resources</CardTitle>
-            <Button size="sm" onClick={() => setDialog(true)}><Plus className="h-4 w-4" /> Add Material</Button>
+            <CardTitle>Resources ({materials.length})</CardTitle>
+            <Button size="sm" onClick={openAddDialog}><Plus className="h-4 w-4" /> Add Material</Button>
           </CardHeader>
           <CardContent>
             {materials.length === 0 ? (
               <div className="flex flex-col items-center py-12 text-center">
                 <FolderOpen className="h-12 w-12 text-muted-foreground/50 mb-3" />
                 <p className="text-muted-foreground font-medium">No materials uploaded yet</p>
-                <Button className="mt-3" size="sm" onClick={() => setDialog(true)}><Plus className="h-4 w-4" /> Add Material</Button>
+                <Button className="mt-3" size="sm" onClick={openAddDialog}><Plus className="h-4 w-4" /> Add Material</Button>
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {materials.map(m => {
                   const IconComp = RESOURCE_ICONS[m.resource_type as ResourceType] || FolderOpen
+                  const trName = (m as unknown as { trainings?: { name: string } })?.trainings?.name
                   return (
                     <div key={m.id} className={`p-4 rounded-xl border ${RESOURCE_COLORS[m.resource_type as ResourceType] || 'bg-muted/30'} hover:shadow-md transition-shadow`}>
                       <div className="flex items-start justify-between gap-2 mb-3">
@@ -198,7 +226,14 @@ export default function MaterialsPage() {
                         </Button>
                       </div>
                       <p className="font-medium text-sm mb-1 line-clamp-2">{m.title}</p>
-                      <Badge variant="outline" className="text-xs capitalize mb-3">{m.resource_type}</Badge>
+                      <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                        <Badge variant="outline" className="text-xs capitalize">{m.resource_type}</Badge>
+                        {selectedTrainingId === 'all' && trName && (
+                          <Badge variant="secondary" className="text-[11px] truncate max-w-[180px]">
+                            {trName}
+                          </Badge>
+                        )}
+                      </div>
                       <a
                         href={m.file_url}
                         target="_blank"
@@ -220,6 +255,19 @@ export default function MaterialsPage() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>Add Training Material</DialogTitle></DialogHeader>
           <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Training Program *</Label>
+              <Select value={form.training_id} onValueChange={v => setForm(f => ({ ...f, training_id: v }))}>
+                <SelectTrigger><SelectValue placeholder="Choose a training…" /></SelectTrigger>
+                <SelectContent>
+                  {trainings.map(t => (
+                    <SelectItem key={t.id} value={t.id}>
+                      {t.name}{!t.is_active ? ' (Inactive)' : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="space-y-1.5">
               <Label>Resource Type</Label>
               <Select value={form.resource_type} onValueChange={v => setForm(f => ({ ...f, resource_type: v as ResourceType }))}>

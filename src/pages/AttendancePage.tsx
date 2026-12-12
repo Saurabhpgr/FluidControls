@@ -40,14 +40,71 @@ export default function AttendancePage() {
   const loadAttendance = async (scheduleId: string) => {
     setLoading(true)
     try {
-      const schedule = schedules.find(s => s.id === scheduleId)
-      setSelectedSchedule(schedule || null)
+      const { data: schedRow } = await supabase
+        .from('training_schedules')
+        .select('*, trainings(name)')
+        .eq('id', scheduleId)
+        .single()
+
+      const schedule = (schedRow as unknown as TrainingSchedule) || schedules.find(s => s.id === scheduleId) || null
+      setSelectedSchedule(schedule)
 
       // Get schedule employees with their current attendance status
       const { data: seData } = await supabase
         .from('schedule_employees')
         .select('employee_id, employees(id, name, employee_code, designation, departments(name))')
         .eq('schedule_id', scheduleId)
+
+      let enrolledRows = seData || []
+
+      // For open (planned/ongoing) All or Department sessions, auto-include newly added active staff
+      if (
+        schedule &&
+        (schedule.status === 'planned' || schedule.status === 'ongoing') &&
+        (schedule.group_type === 'all' || (schedule.group_type === 'department' && schedule.department_id))
+      ) {
+        let empQuery = supabase
+          .from('employees')
+          .select('id, name, employee_code, designation, departments(name)')
+          .eq('is_active', true)
+        if (schedule.group_type === 'department' && schedule.department_id) {
+          empQuery = empQuery.eq('department_id', schedule.department_id)
+        }
+        const { data: groupEmps } = await empQuery
+        const existingIds = new Set(enrolledRows.map(r => r.employee_id))
+        const missingEmps = (groupEmps || []).filter(e => !existingIds.has(e.id))
+
+        if (missingEmps.length > 0) {
+          const dueDate = new Date(new Date(schedule.scheduled_date).getTime() + 7 * 24 * 60 * 60 * 1000)
+            .toISOString()
+            .split('T')[0]
+          await Promise.all([
+            supabase.from('schedule_employees').upsert(
+              missingEmps.map(e => ({ schedule_id: scheduleId, employee_id: e.id })),
+              { onConflict: 'schedule_id,employee_id', ignoreDuplicates: true }
+            ),
+            supabase.from('attendance').upsert(
+              missingEmps.map(e => ({ schedule_id: scheduleId, employee_id: e.id, attendance_status: 'not_marked' })),
+              { onConflict: 'schedule_id,employee_id', ignoreDuplicates: true }
+            ),
+            supabase.from('employee_training_history').upsert(
+              missingEmps.map(e => ({
+                employee_id: e.id,
+                training_id: schedule.training_id,
+                schedule_id: scheduleId,
+                status: 'pending',
+                due_date: dueDate,
+              })),
+              { onConflict: 'employee_id,schedule_id', ignoreDuplicates: true }
+            ),
+          ])
+          const { data: refreshedSe } = await supabase
+            .from('schedule_employees')
+            .select('employee_id, employees(id, name, employee_code, designation, departments(name))')
+            .eq('schedule_id', scheduleId)
+          enrolledRows = refreshedSe || enrolledRows
+        }
+      }
 
       const { data: attData } = await supabase
         .from('attendance')
@@ -56,23 +113,26 @@ export default function AttendancePage() {
 
       const attMap = new Map(attData?.map(a => [a.employee_id, a.attendance_status]) || [])
 
-      const entries: AttendanceEntry[] = (seData || []).map(se => {
-        const emp = se.employees as unknown as {
-          id: string
-          name: string
-          employee_code: string
-          designation?: string
-          departments?: { name?: string }
-        }
-        return {
-          employee_id: emp.id,
-          employee_name: emp.name,
-          employee_code: emp.employee_code,
-          department: emp.departments?.name || '',
-          designation: emp.designation || '',
-          attendance_status: (attMap.get(emp.id) as AttendanceEntry['attendance_status']) || 'not_marked',
-        }
-      })
+      const entries: AttendanceEntry[] = enrolledRows
+        .filter(se => Boolean(se.employees))
+        .map(se => {
+          const emp = se.employees as unknown as {
+            id: string
+            name: string
+            employee_code: string
+            designation?: string
+            departments?: { name?: string }
+          }
+          return {
+            employee_id: emp.id,
+            employee_name: emp.name,
+            employee_code: emp.employee_code,
+            department: emp.departments?.name || '',
+            designation: emp.designation || '',
+            attendance_status: (attMap.get(emp.id) as AttendanceEntry['attendance_status']) || 'not_marked',
+          }
+        })
+        .sort((a, b) => a.employee_name.localeCompare(b.employee_name))
 
       setAttendance(entries)
     } finally {

@@ -83,6 +83,34 @@ const defaultEmpForm: EmpForm = {
 
 const defaultDeptForm: DeptForm = { name: '' }
 
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message
+    if (typeof msg === 'string' && msg.trim()) return msg
+  }
+  return fallback
+}
+
+function computeNextEmployeeCode(existingCodes: string[], offset = 0): string {
+  const used = new Set(existingCodes.map(c => c.trim().toUpperCase()))
+  let maxNum = 100
+  for (const code of used) {
+    const match = code.match(/^FC(\d+)$/)
+    if (match) {
+      const n = parseInt(match[1], 10)
+      if (n > maxNum) maxNum = n
+    }
+  }
+  let candidateNum = maxNum + 1 + offset
+  let candidate = `FC${String(candidateNum).padStart(3, '0')}`
+  while (used.has(candidate)) {
+    candidateNum++
+    candidate = `FC${String(candidateNum).padStart(3, '0')}`
+  }
+  return candidate
+}
+
 export default function EmployeesPage() {
   const [employees, setEmployees] = useState<Employee[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
@@ -174,8 +202,8 @@ export default function EmployeesPage() {
         await logAudit({ action: 'employee_updated', entity_type: 'employee', entity_id: editingEmp.id, details: { name: empForm.name, code: editingEmp.employee_code } })
         toast.success('Employee updated successfully')
       } else {
-        // New Employee: let database sequence generate the unique code if not provided
-        const insertPayload: Database['public']['Tables']['employees']['Insert'] = {
+        // New Employee: try DB sequence default first, with automatic FCxxx fallback if DB default is missing or collides
+        const baseInsert: Database['public']['Tables']['employees']['Insert'] = {
           name: empForm.name.trim(),
           email: empForm.email.trim(),
           department_id: empForm.department_id,
@@ -183,18 +211,70 @@ export default function EmployeesPage() {
           is_active: empForm.is_active,
         }
         if (empForm.employee_code.trim()) {
-          insertPayload.employee_code = empForm.employee_code.trim().toUpperCase()
+          baseInsert.employee_code = empForm.employee_code.trim().toUpperCase()
         }
-        const { data, error } = await supabase.from('employees').insert(insertPayload).select().single()
-        if (error) throw error
-        await logAudit({ action: 'employee_created', entity_type: 'employee', entity_id: data.id, details: { name: empForm.name, code: data.employee_code } })
-        toast.success(`Employee added successfully (${data.employee_code})`)
+
+        let createdData: { id: string; employee_code: string } | null = null
+        const firstAttempt = await supabase.from('employees').insert(baseInsert).select('id, employee_code').single()
+
+        if (!firstAttempt.error && firstAttempt.data) {
+          createdData = firstAttempt.data
+        } else {
+          const firstErr = firstAttempt.error
+          const errMsg = (firstErr?.message || '').toLowerCase()
+          const needsFallbackCode =
+            !baseInsert.employee_code &&
+            (firstErr?.code === '23502' ||
+              firstErr?.code === '23505' ||
+              errMsg.includes('employee_code') ||
+              errMsg.includes('null value'))
+
+          if (!needsFallbackCode) {
+            throw firstErr
+          }
+
+          // Fetch fresh codes from DB and retry with next unique FCxxx code
+          const { data: codeRows } = await supabase.from('employees').select('employee_code')
+          const allCodes = (codeRows || []).map(r => r.employee_code).filter(Boolean)
+
+          let lastErr: unknown = firstErr
+          for (let attempt = 0; attempt < 5; attempt++) {
+            const nextCode = computeNextEmployeeCode(allCodes, attempt)
+            const retryPayload = { ...baseInsert, employee_code: nextCode }
+            const retry = await supabase.from('employees').insert(retryPayload).select('id, employee_code').single()
+            if (!retry.error && retry.data) {
+              createdData = retry.data
+              lastErr = null
+              break
+            }
+            lastErr = retry.error
+            if (retry.error?.code !== '23505') break
+            allCodes.push(nextCode)
+          }
+
+          if (!createdData) {
+            throw lastErr
+          }
+        }
+
+        await logAudit({
+          action: 'employee_created',
+          entity_type: 'employee',
+          entity_id: createdData.id,
+          details: { name: empForm.name, code: createdData.employee_code },
+        })
+        toast.success(`Employee added successfully (${createdData.employee_code})`)
       }
       setEmpDialog(false)
       loadAll()
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to save employee'
-      toast.error(msg.includes('duplicate') || msg.includes('unique') || msg.includes('employee_code') ? 'Employee code collision or mutation rejected' : msg)
+      console.error('Save employee error:', e)
+      const msg = extractErrorMessage(e, 'Failed to save employee')
+      toast.error(
+        msg.toLowerCase().includes('duplicate') || msg.toLowerCase().includes('unique')
+          ? `Employee code or record conflict: ${msg}`
+          : msg
+      )
     } finally {
       setSaving(false)
     }
@@ -328,8 +408,8 @@ export default function EmployeesPage() {
       setDeleteEmpTarget(null)
       loadAll()
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to delete employee'
-      toast.error(msg)
+      console.error('Delete employee error:', e)
+      toast.error(extractErrorMessage(e, 'Failed to delete employee'))
     } finally {
       setDeleting(false)
     }
@@ -367,8 +447,8 @@ export default function EmployeesPage() {
       setDeleteDeptTarget(null)
       loadAll()
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to delete department'
-      toast.error(msg)
+      console.error('Delete department error:', e)
+      toast.error(extractErrorMessage(e, 'Failed to delete department'))
     } finally {
       setDeleting(false)
     }
@@ -591,12 +671,34 @@ export default function EmployeesPage() {
         return rowData
       })
 
-      // Insert into Supabase (database sequence auto-generates if employee_code is omitted)
+      // Insert into Supabase (database sequence auto-generates if employee_code is omitted, with client fallback if DB default is absent)
       const { error: insertErr } = await supabase
         .from('employees')
         .insert(employeesToInsert)
 
-      if (insertErr) throw insertErr
+      if (insertErr) {
+        const errMsg = (insertErr.message || '').toLowerCase()
+        const needsCodes =
+          insertErr.code === '23502' ||
+          errMsg.includes('employee_code') ||
+          errMsg.includes('null value')
+
+        if (!needsCodes) throw insertErr
+
+        const { data: codeRows } = await supabase.from('employees').select('employee_code')
+        const existingCodes = (codeRows || []).map(r => r.employee_code).filter(Boolean)
+        let offset = 0
+        const withCodes = employeesToInsert.map(row => {
+          if (row.employee_code) return row
+          const code = computeNextEmployeeCode(existingCodes, offset)
+          existingCodes.push(code)
+          offset++
+          return { ...row, employee_code: code }
+        })
+
+        const { error: retryErr } = await supabase.from('employees').insert(withCodes)
+        if (retryErr) throw retryErr
+      }
 
       await logAudit({
         action: 'employees_imported',
