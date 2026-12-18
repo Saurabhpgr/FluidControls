@@ -1,10 +1,10 @@
 # Software Requirements Specification (SRS)
-## FluidControl Employee Training Management System (ETMS / Trainova)
+## Employee Training Management and Compliance System (ETMCS / FluidControl ETMS)
 
 **Document Standard:** IEEE Std 830-1998 / ISO/IEC/IEEE 29148  
-**Document ID:** `FC-ETMS-SRS-001`  
-**Version:** `1.1`  
-**Date:** December 12, 2026  
+**Document ID:** `FC-ETMCS-SRS-001`  
+**Version:** `1.2`  
+**Date:** December 18, 2026  
 **Prepared For:** Fluid Controls Pvt. Ltd. (MIDC Industrial Area, Pune, Maharashtra, India)  
 **Repository:** `FluidControls` (`https://github.com/Saurabhpgr/FluidControls.git`)
 
@@ -15,7 +15,8 @@
 | Version | Date | Author / Role | Summary of Changes |
 |---|---|---|---|
 | `1.0` | October 2026 | Engineering & QA Team | Initial production-ready baseline SRS covering core ETMS modules. |
-| `1.1` | December 12, 2026 | Software Architecture Team | Added Absent/Overdue Re-scheduling (`rescheduled` status), Department Roster Management (assign/move/create/delete employees), TypeScript strict build (`tsc -b`), and verified database schema/RPC specifications. |
+| `1.1` | December 12, 2026 | Software Architecture Team | Added Absent/Overdue Re-scheduling (`rescheduled` status), Department Roster Management, TypeScript strict build (`tsc -b`), and verified database schema/RPC specifications. |
+| `1.2` | December 18, 2026 | Engineering & Documentation Team | Audited against final source code: updated to 12-table schema (removed unused `system_settings`), added 7-day delayed training deletion (`scheduled_delete_at` & `purge_expired_training_deletions`), schedule deletion, automatic email notification dispatch on schedule creation/edit, searchable department employee assignment, and cancelled-schedule compliance exclusions. |
 
 ### Approval Sign-Off
 
@@ -200,7 +201,7 @@ At a high level, the system provides 10 functional areas:
 |---|---|
 | **FR-02.1** | On load, the Dashboard **SHALL** trigger `refresh_overdue_training_statuses()` to synchronize overdue records (failing gracefully if unavailable). |
 | **FR-02.2** | The Dashboard **SHALL** display 6 KPI cards: Active Trainings, Active Employees, Quarterly Sessions, Completion Rate (%), Overdue Training count, and Upcoming Trainings (next 7 days). |
-| **FR-02.3** | Superseded `rescheduled` history records **SHALL** be excluded from the Completion Rate denominator so re-scheduled sessions do not distort compliance percentages. |
+| **FR-02.3** | Cancelled schedules (`status = 'cancelled'`) and superseded `rescheduled` history records **SHALL** be excluded from the Completion Rate denominator so cancelled or re-scheduled sessions do not distort compliance percentages; Quarterly Sessions **SHALL** count non-cancelled sessions inside the active calendar quarter. |
 | **FR-02.4** | If `overdueCount > 0`, the Dashboard **SHALL** display a high-visibility red alert banner linking directly to `/reports`. |
 | **FR-02.5** | The Dashboard **SHALL** render interactive Recharts visualizations: 6-Month Completion Trend (`LineChart`), Training Participation (`PieChart`), and Department Compliance % (`BarChart`), plus a 7-day Upcoming Trainings list. |
 
@@ -210,10 +211,11 @@ At a high level, the system provides 10 functional areas:
 
 | ID | Requirement Description |
 |---|---|
-| **FR-03.1** | HR **SHALL** be able to create, view, search, and edit training programs (`name`, `description`, `frequency`, `is_active`). |
+| **FR-03.1** | HR **SHALL** be able to create, view, search, and edit training programs (`name`, `description`, `frequency`, `is_active`) with case-insensitive duplicate-name validation. |
 | **FR-03.2** | Supported frequencies **SHALL** include `one_time`, `monthly`, `quarterly`, `half_yearly`, `yearly`, and `as_required`. |
 | **FR-03.3** | HR **SHALL** be able to soft-deactivate/reactivate trainings via `is_active` toggle without deleting historical schedules or compliance logs. |
-| **FR-03.4** | HR **SHALL** be able to export the filtered training catalog to `.xlsx` using sanitized Excel export. |
+| **FR-03.4** | Inside **Edit Training**, HR **SHALL** be able to schedule a 7-day delayed permanent deletion (`scheduled_delete_at = now + 7 days`, if not blocked by referencing schedules or history), cancel a scheduled deletion (**Restore**), and trigger automatic purge (`purge_expired_training_deletions`) when the 7-day grace window expires. |
+| **FR-03.5** | HR **SHALL** be able to export the filtered training catalog to `.xlsx` using sanitized Excel export. |
 
 ### 3.4 Workforce, Department & Member Management + Bulk Import/Export
 **Source:** [EmployeesPage.tsx](file:///e:/FluidControls/src/pages/EmployeesPage.tsx), [excel.ts](file:///e:/FluidControls/src/lib/excel.ts), [pdf.ts](file:///e:/FluidControls/src/lib/pdf.ts)  
@@ -221,14 +223,14 @@ At a high level, the system provides 10 functional areas:
 
 | ID | Requirement Description |
 |---|---|
-| **FR-04.1** | HR **SHALL** be able to create, edit, search, filter by department, activate/deactivate, and permanently delete employees (with delete confirmation warning). |
+| **FR-04.1** | HR **SHALL** be able to create, edit, search, filter by department (plus an Existing Duplicates filter banner), activate/deactivate, and permanently delete employees (with delete confirmation warning). Duplicate emails and duplicate `(full_name, department_id)` pairs **SHALL** be blocked on create/edit. |
 | **FR-04.2** | Upon creating a new employee without a manual code, PostgreSQL **SHALL** auto-generate a unique `employee_code` (`FC101+`) via `employee_code_seq` and `generate_employee_code()`. |
 | **FR-04.3** | Once created, `employee_code` **SHALL** be read-only in the UI and strictly immutable in PostgreSQL via `trg_protect_employee_code`. |
 | **FR-04.4** | HR **SHALL** be able to download `.xlsx` and `.csv` employee import templates pre-populated with current system departments. |
 | **FR-04.5** | HR **SHALL** be able to drag-and-drop or upload `.xlsx`, `.xls`, or `.csv` files; the parser **SHALL** preview rows and flag missing fields, invalid email formats, malformed non-`FC` codes, duplicate codes within the file, and collisions with existing/retired DB codes before import, auto-creating unknown departments on commit. |
 | **FR-04.6** | HR **SHALL** be able to export the filtered employee directory to Excel (`.xlsx`), CSV (`.csv`), and PDF (`exportEmployeeDirectoryPdf`). |
-| **FR-04.7** | In the **Departments** tab, HR **SHALL** be able to create, rename, and delete departments (blocked if employees or training schedules still reference the department). |
-| **FR-04.8** | Opening **Manage / Edit Department** **SHALL** display the department's full employee roster (with search and active/inactive status) and allow HR to: (a) create a new employee pre-assigned to that department, (b) assign/transfer an existing employee from another department, (c) move/remove an employee to another department, (d) edit or toggle active status, and (e) permanently delete an employee with confirmation. |
+| **FR-04.7** | In the **Departments** tab, HR **SHALL** be able to create departments and open **Manage / Edit Department** (with delete department inside the Manage modal, blocked if employees or training schedules still reference the department). |
+| **FR-04.8** | Opening **Manage / Edit Department** **SHALL** display the department's employee roster (with search and active/inactive status) and allow HR to: (a) search existing employees from other departments by name, `FC` code, designation, or email and add/transfer them into the department (`Add Employee to <Dept>` search box), (b) create a new employee pre-assigned to that department, (c) move an employee to another department, (d) edit or toggle active status, and (e) permanently delete an employee with confirmation. |
 
 ### 3.5 Training Scheduling & Calendar
 **Source:** [SchedulesPage.tsx](file:///e:/FluidControls/src/pages/SchedulesPage.tsx)  
@@ -236,8 +238,8 @@ At a high level, the system provides 10 functional areas:
 
 | ID | Requirement Description |
 |---|---|
-| **FR-05.1** | HR **SHALL** be able to create and edit training schedules with `training_id`, `scheduled_date`, `trainer_name`, `group_type` (`all`, `department`, `selected`), `status` (`planned`, `ongoing`, `completed`, `cancelled`), and optional `notes`. |
-| **FR-05.2** | When creating a schedule, the system **SHALL** resolve target active employees into `schedule_employees`, initialize `attendance` rows as `not_marked`, and initialize `employee_training_history` rows as `pending` with `due_date = scheduled_date + 7 days`. |
+| **FR-05.1** | HR **SHALL** be able to create, edit, and delete training schedules (`Delete` action inside Edit Training Schedule, cascading to roster/attendance/history) with `training_id`, `scheduled_date`, `trainer_name`, `group_type` (`all`, `department`, `selected`), `status` (`planned`, `ongoing`, `completed`, `cancelled`), and optional `notes`. |
+| **FR-05.2** | When creating or editing a schedule, the system **SHALL** resolve target employees into `schedule_employees` (preserving inactive previously enrolled staff on edits), initialize/resync `attendance` (`not_marked`) and `employee_training_history` (`pending`, `due_date = scheduled_date + 7 days`), and automatically dispatch email notifications (`dispatchAutomaticScheduleNotifications` via EmailJS if configured, or `notifications` logging + interactive email fallback). |
 | **FR-05.3** | The Schedules page **SHALL** provide both a searchable/filterable **List View** and an interactive **Calendar View** (month navigation, today jump, day-cell event chips, agenda details). |
 | **FR-05.4** | Clicking a schedule **SHALL** open a Roster & Quick Event Detail modal showing assigned trainees, attendance statuses, PDF Attendance Sheet download, navigation to `/attendance`, and a **Re-schedule Absent** button when absent trainees exist. |
 
@@ -278,7 +280,7 @@ At a high level, the system provides 10 functional areas:
 
 | ID | Requirement Description |
 |---|---|
-| **FR-09.1** | HR **SHALL** be able to select an active training course and upload files (PDF, DOC/DOCX, PPT/PPTX, MP4/QuickTime, JPEG/PNG up to 50 MB) to the Supabase Storage `training-materials` bucket, or attach external resource links. |
+| **FR-09.1** | HR **SHALL** be able to select any training course (active, inactive, or scheduled-for-deletion) and upload files (PDF, DOC/DOCX, PPT/PPTX, MP4/QuickTime, JPEG/PNG up to 50 MB) to the Supabase Storage `training-materials` bucket, or attach external resource links. |
 | **FR-09.2** | HR **SHALL** be able to view, download, and delete material records for each course. |
 
 ### 3.10 Email Templates, Alerts & Notification Center
@@ -287,7 +289,7 @@ At a high level, the system provides 10 functional areas:
 
 | ID | Requirement Description |
 |---|---|
-| **FR-10.1** | The `/emails` page **SHALL** provide schedule-aware message templates (`invitation`, `quiz_link`, `materials`, `reminder`, `escalation`) with live recipient filtering, message preview/editing, clipboard copy, and `mailto:` dispatch logging into `notifications`. |
+| **FR-10.1** | The `/emails` page **SHALL** provide schedule-aware message templates (`invitation`, `quiz_link`, `materials`, `reminder`, `escalation`) with live recipient filtering, message preview/editing, clipboard copy, and **Open Mass BCC** / **Send Alert** redirection to the selected email transport (`Gmail`, `Outlook Web`, or `mailto:`) alongside `notifications` DB logging. |
 | **FR-10.2** | The header `NotificationCenter` **SHALL** poll every 60 seconds to aggregate overdue histories, upcoming 14-day schedules, past-due unmarked attendance, and recent quizzes. |
 | **FR-10.3** | Users **SHALL** be able to filter notifications by tab (`all`, `overdue`, `upcoming`, `attendance`), mark items read, and permanently dismiss/clear items persisted across page reloads via `localStorage`. |
 
@@ -372,14 +374,6 @@ erDiagram
         jsonb details
         timestamptz created_at
     }
-
-    system_settings {
-        text key PK
-        jsonb value
-        text description
-        timestamptz updated_at
-        text updated_by
-    }
 ```
 
 ### 5.2 Data Dictionary & Integrity Constraints ([database_setup.sql](file:///e:/FluidControls/database_setup.sql))
@@ -387,7 +381,7 @@ erDiagram
 | Table | Primary Key | Key Columns & Constraints | Indexes |
 |---|---|---|---|
 | `departments` | `id (uuid)` | `name text NOT NULL UNIQUE` | PK index |
-| `trainings` | `id (uuid)` | `name`, `description`, `frequency CHECK (one_time, monthly, quarterly, half_yearly, yearly, as_required)`, `is_active` | PK index |
+| `trainings` | `id (uuid)` | `name`, `description`, `frequency CHECK (one_time, monthly, quarterly, half_yearly, yearly, as_required)`, `is_active`, `scheduled_delete_at` | `idx_trainings_scheduled_delete` |
 | `employees` | `id (uuid)` | `employee_code UNIQUE DEFAULT generate_employee_code() CHECK (~ '^FC[0-9A-Za-z_-]{2,}$')`, `department_id FK RESTRICT`, `is_active` | `idx_employees_department`, `idx_employees_active` |
 | `training_schedules` | `id (uuid)` | `training_id FK RESTRICT`, `scheduled_date`, `trainer_name`, `group_type CHECK (all, department, selected)`, `status CHECK (planned, ongoing, completed, cancelled)` | `idx_schedules_training`, `idx_schedules_date`, `idx_schedules_status` |
 | `schedule_employees` | `id (uuid)` | `schedule_id FK CASCADE`, `employee_id FK CASCADE`, `UNIQUE(schedule_id, employee_id)` | `idx_sche_schedule`, `idx_sche_employee` |
@@ -398,7 +392,6 @@ erDiagram
 | `training_materials` | `id (uuid)` | `training_id FK CASCADE`, `title`, `file_url`, `resource_type CHECK (pdf, video, link, doc)` | `idx_materials_training` |
 | `notifications` | `id (uuid)` | `type CHECK (reminder, overdue, new_training_assigned)`, `schedule_id FK SET NULL`, `employee_id FK SET NULL`, `status CHECK (pending, sent, failed)` | `idx_notif_status`, `idx_notif_schedule` |
 | `audit_log` | `id (uuid)` | `action`, `entity_type`, `entity_id`, `performed_by`, `details jsonb`, `created_at` (append-only trigger `trg_protect_audit_log`) | `idx_audit_entity`, `idx_audit_action`, `idx_audit_created` |
-| `system_settings` | `key (text)` | `value jsonb NOT NULL`, `description`, `updated_at`, `updated_by` | PK index |
 
 ### 5.3 Stored Procedures & Triggers
 * **`generate_employee_code()`:** Loops `nextval('employee_code_seq')` (starting at `101`) to produce collision-free `FCxxx` codes.
@@ -406,6 +399,7 @@ erDiagram
 * **`trg_protect_audit_log` (`prevent_audit_log_tampering()`):** `BEFORE UPDATE OR DELETE` trigger forbidding modification or deletion of `audit_log` rows.
 * **`mark_attendance_and_update_history(p_schedule_id uuid, p_attendance_data jsonb)`:** Atomically upserts `attendance`, updates `employee_training_history`, clears prior `pending`/`overdue` rows for the same `(employee_id, training_id)` to `'rescheduled'` upon `'present'`, and marks the schedule `'completed'`.
 * **`refresh_overdue_training_statuses()`:** Batch-updates `employee_training_history` rows from `'pending'` to `'overdue'` where `due_date < CURRENT_DATE`.
+* **`purge_expired_training_deletions()`:** Permanently deletes unreferenced `trainings` rows whose `scheduled_delete_at <= now()`.
 
 ### 5.4 Data Retention & Archival Policy
 * Standard offboarding uses soft deactivation (`employees.is_active = false`) to retain historical training compliance logs and prevent reuse of retired `employee_code`s.
@@ -428,7 +422,7 @@ erDiagram
 * **NFR-05 (Destructive Action Guard):** Permanent deletion of employees or departments **SHALL** require explicit user confirmation and warn about cascading or blocking dependencies.
 
 ### 6.3 Security Requirements
-* **NFR-06 (Row Level Security):** RLS **SHALL** be enabled on all 13 PostgreSQL tables; unauthenticated `anon` queries **SHALL** return 0 rows (`auth.uid() IS NOT NULL`).
+* **NFR-06 (Row Level Security):** RLS **SHALL** be enabled on all 12 PostgreSQL tables; unauthenticated `anon` queries **SHALL** return 0 rows (`auth.uid() IS NOT NULL`).
 * **NFR-07 (HR Allow-List Gate):** Social and password logins **SHALL** restrict access to authorized Fluid Controls HR email addresses/domains.
 * **NFR-08 (DDE / Formula Injection Defense):** All Excel/CSV exports **SHALL** sanitize values starting with `=`, `+`, `-`, `@`, `\t`, or `\r` via `sanitizeCellValue()` (`src/lib/excel.ts`).
 * **NFR-09 (XSS & SQLi Protection):** Output **SHALL** rely on React JSX escaping and PostgREST parameterized queries; `service_role` keys **SHALL NEVER** appear in client bundles.
@@ -479,11 +473,11 @@ erDiagram
 ## 8. Appendices
 
 ### Appendix A: Known Implementation Notes & Roadmap
-1. **Audit Log Dispatcher (`src/lib/audit.ts`):** `logAudit()` is currently stubbed as a no-op while the PostgreSQL `audit_log` table and `trg_protect_audit_log` trigger are active; wiring `supabase.from('audit_log').insert(...)` activates client-side audit writes.
-2. **System Settings UI:** The `system_settings` table is seeded in `database_setup.sql`, while the dedicated `/settings` UI and `src/lib/settings.ts` cache layer are pending implementation.
-3. **Test-Runner Credentials:** `scripts/reconciliation-test.js` and `scripts/test-employee-code-integrity.js` should be supplied valid QA HR credentials (e.g., via `TEST_HR_EMAIL` / `TEST_HR_PASSWORD` in `.env.local`) so authenticated multi-row checks run instead of falling back to `anon`.
-4. **Unused Package Cleanup:** `package.json` declares `@fullcalendar/*`, `react-hook-form`, `@hookform/resolvers`, `zod`, `date-fns`, `@radix-ui/react-avatar`, and `@radix-ui/react-toast`, which are not currently imported in `src/`.
-5. **Post-Launch Roadmap:** Automated transactional email dispatch via Supabase Edge Functions + `pg_cron`, TOTP MFA for HR Admins, Employee Self-Service portal, and shopfloor localization (Hindi/Marathi).
+1. **Audit Log Dispatcher (`src/lib/audit.ts`):** `logAudit()` is currently stubbed as a no-op while the PostgreSQL `audit_log` table and `trg_protect_audit_log` trigger are active in the database; wiring `supabase.from('audit_log').insert(...)` activates client-side audit writes.
+2. **Quiz Results Entry UI:** The `quiz_results` table exists in PostgreSQL and is queried by `/emails`, whereas quiz score entry and grading UI are not implemented in `/quizzes`.
+3. **Optional Automatic EmailJS Credentials:** Setting `VITE_EMAILJS_SERVICE_ID`, `VITE_EMAILJS_TEMPLATE_ID`, and `VITE_EMAILJS_PUBLIC_KEY` enables automatic background SMTP dispatch when creating or editing training schedules; without them, schedule creation logs to `notifications` and falls back to `/emails` (`Gmail` / `Outlook Web` / `mailto:`).
+4. **Test-Runner Credentials:** `scripts/reconciliation-test.js` and `scripts/test-employee-code-integrity.js` require `TEST_HR_EMAIL` / `TEST_HR_PASSWORD` in `.env.local` to execute authenticated multi-row database checks rather than stopping at `anon` RLS boundary checks.
+5. **Post-Launch Roadmap:** Full server-side SMTP/Edge Function notification queue, TOTP MFA for HR Admins, dedicated Employee Self-Service portal, and automated PDF certificate generation.
 
 ### Appendix B: Deployment Checklist
 - [ ] Execute [database_setup.sql](file:///e:/FluidControls/database_setup.sql) in Supabase SQL Editor (including `rescheduled` constraint and updated RPCs) and run `NOTIFY pgrst, 'reload schema';`.

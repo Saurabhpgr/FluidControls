@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Plus,
@@ -8,23 +8,16 @@ import {
   Download,
   Mail,
   ClipboardCheck,
-  FileText,
   User,
   Users,
-  MapPin,
-  Clock,
-  CheckCircle2,
-  AlertTriangle,
-  X,
   ChevronLeft,
   ChevronRight,
-  Sparkles,
   Calendar as CalendarIcon,
   Eye,
-  CheckCircle,
-  XCircle,
-  Clock3,
-  CalendarPlus
+  CalendarPlus,
+  Trash2,
+  ExternalLink,
+  AlertTriangle
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { logAudit } from '@/lib/audit'
@@ -41,7 +34,17 @@ import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Checkbox } from '@/components/ui/checkbox'
-import { formatDate, getStatusColor, addDaysToFrequency } from '@/lib/utils'
+import { Switch } from '@/components/ui/switch'
+import { formatDate, getStatusColor, computeDueDate, extractErrorMessage, toLocalDateString } from '@/lib/utils'
+import {
+  type MailProvider,
+  getSavedMailProvider,
+  saveMailProvider,
+  getMailProviderLabel,
+  isDirectEmailConfigured,
+  dispatchEmail,
+  dispatchAutomaticScheduleNotifications,
+} from '@/lib/mail'
 import { toast } from 'sonner'
 import type { Training, Department, Employee, TrainingSchedule, GroupType, ScheduleStatus } from '@/types'
 
@@ -86,6 +89,7 @@ export default function SchedulesPage() {
   const [departments, setDepartments] = useState<Department[]>([])
   const [employees, setEmployees] = useState<Employee[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'planned' | 'ongoing' | 'completed' | 'cancelled'>('all')
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -96,7 +100,7 @@ export default function SchedulesPage() {
 
   // Interactive Month Calendar State
   const [currentDate, setCurrentDate] = useState(() => new Date())
-  const [selectedDateStr, setSelectedDateStr] = useState(() => new Date().toISOString().split('T')[0])
+  const [selectedDateStr, setSelectedDateStr] = useState(() => toLocalDateString())
 
   // Quick Event Details Dialog
   const [selectedEventSchedule, setSelectedEventSchedule] = useState<TrainingSchedule | null>(null)
@@ -105,54 +109,87 @@ export default function SchedulesPage() {
   const [loadingEnrolled, setLoadingEnrolled] = useState(false)
   const [rescheduleAbsentOpen, setRescheduleAbsentOpen] = useState(false)
 
+  // Delete & Automatic Email Notification State
+  const [deleteTarget, setDeleteTarget] = useState<TrainingSchedule | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [notifyByEmail, setNotifyByEmail] = useState(true)
+  const [mailProvider, setMailProvider] = useState<MailProvider>(getSavedMailProvider)
+  const [pendingMailBanner, setPendingMailBanner] = useState<{
+    to: string
+    bcc: string
+    subject: string
+    body: string
+    provider: MailProvider
+    count: number
+    trainingName: string
+  } | null>(null)
+
   useEffect(() => {
     loadAll()
   }, [])
 
+  const activeEmployees = useMemo(() => employees.filter(e => e.is_active), [employees])
+
   const loadAll = async () => {
     setLoading(true)
-    const [{ data: s }, { data: t }, { data: d }, { data: e }] = await Promise.all([
-      supabase
-        .from('training_schedules')
-        .select('*, trainings(name, frequency, description), departments(name)')
-        .order('scheduled_date', { ascending: false }),
-      supabase.from('trainings').select('*').order('name'),
-      supabase.from('departments').select('*').order('name'),
-      supabase.from('employees').select('*, departments(name)').eq('is_active', true).order('name'),
-    ])
-    setSchedules((s || []) as unknown as TrainingSchedule[])
-    setTrainings(t || [])
-    setDepartments(d || [])
-    setEmployees((e || []) as unknown as Employee[])
-    setLoading(false)
+    setLoadError(null)
+    try {
+      const [schedRes, trRes, deptRes, empRes] = await Promise.all([
+        supabase
+          .from('training_schedules')
+          .select('*, trainings(name, frequency, description), departments(name)')
+          .order('scheduled_date', { ascending: false }),
+        supabase.from('trainings').select('*').order('name'),
+        supabase.from('departments').select('*').order('name'),
+        supabase.from('employees').select('*, departments(name)').order('name'),
+      ])
+      const firstErr = schedRes.error || trRes.error || deptRes.error || empRes.error
+      if (firstErr) throw firstErr
+
+      setSchedules((schedRes.data || []) as unknown as TrainingSchedule[])
+      setTrainings(trRes.data || [])
+      setDepartments(deptRes.data || [])
+      setEmployees((empRes.data || []) as unknown as Employee[])
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Failed to load training schedules from database')
+      setLoadError(msg)
+      toast.error(msg)
+    } finally {
+      setLoading(false)
+    }
   }
 
   const openCreate = (prefilledDate?: string) => {
     setEditing(null)
+    setNotifyByEmail(true)
     setForm({
       ...defaultForm,
-      scheduled_date: prefilledDate || selectedDateStr || new Date().toISOString().split('T')[0],
+      scheduled_date: prefilledDate || selectedDateStr || toLocalDateString(),
     })
     setDialogOpen(true)
   }
 
   const openEdit = async (s: TrainingSchedule) => {
     setEditing(s)
+    setNotifyByEmail(false)
     setEventDetailOpen(false)
     setDialogOpen(true)
 
     // Pre-populate currently enrolled employees from schedule_employees
-    const { data: seRows } = await supabase
+    const { data: seRows, error: seErr } = await supabase
       .from('schedule_employees')
       .select('employee_id')
       .eq('schedule_id', s.id)
+    if (seErr) {
+      toast.error(extractErrorMessage(seErr, 'Failed to load enrolled employees for this schedule'))
+    }
 
     let preselectedIds = (seRows || []).map(r => r.employee_id)
     if (preselectedIds.length === 0) {
       if (s.group_type === 'all') {
-        preselectedIds = employees.map(e => e.id)
+        preselectedIds = activeEmployees.map(e => e.id)
       } else if (s.group_type === 'department' && s.department_id) {
-        preselectedIds = employees.filter(e => e.department_id === s.department_id).map(e => e.id)
+        preselectedIds = activeEmployees.filter(e => e.department_id === s.department_id).map(e => e.id)
       }
     }
 
@@ -174,30 +211,64 @@ export default function SchedulesPage() {
     setLoadingEnrolled(true)
 
     try {
-      const { data } = await supabase
-        .from('attendance')
-        .select('attendance_status, employees(id, name, employee_code, designation, departments(name))')
-        .eq('schedule_id', schedule.id)
+      const [attRes, seRes] = await Promise.all([
+        supabase
+          .from('attendance')
+          .select('employee_id, attendance_status, employees(id, name, employee_code, designation, departments(name))')
+          .eq('schedule_id', schedule.id),
+        supabase
+          .from('schedule_employees')
+          .select('employee_id, employees(id, name, employee_code, designation, departments(name))')
+          .eq('schedule_id', schedule.id),
+      ])
 
-      if (data && data.length > 0) {
-        const mapped: EnrolledEmployeeInfo[] = data.map(item => {
-          const emp = item.employees as unknown as Employee & { departments: { name: string } }
-          return {
-            id: emp?.id || '',
-            name: emp?.name || 'Unknown',
-            code: emp?.employee_code || '—',
-            department: emp?.departments?.name || '—',
-            designation: emp?.designation || '—',
-            status: item.attendance_status || 'not_marked',
-          }
-        })
+      if (attRes.error) throw attRes.error
+      if (seRes.error) throw seRes.error
+
+      const attData = attRes.data || []
+      const seData = seRes.data || []
+      const attStatusMap = new Map(attData.map(a => [a.employee_id, a.attendance_status || 'not_marked']))
+
+      if (seData.length > 0) {
+        const mapped: EnrolledEmployeeInfo[] = seData
+          .map(item => {
+            const emp = item.employees as unknown as Employee & { departments: { name: string } }
+            if (!emp?.id) return null
+            return {
+              id: emp.id,
+              name: emp.name || 'Unknown',
+              code: emp.employee_code || '—',
+              department: emp.departments?.name || '—',
+              designation: emp.designation || '—',
+              status: attStatusMap.get(emp.id) || 'not_marked',
+            }
+          })
+          .filter((item): item is EnrolledEmployeeInfo => Boolean(item))
+          .sort((a, b) => a.name.localeCompare(b.name))
+        setEnrolledList(mapped)
+      } else if (attData.length > 0) {
+        const mapped: EnrolledEmployeeInfo[] = attData
+          .map(item => {
+            const emp = item.employees as unknown as Employee & { departments: { name: string } }
+            if (!emp?.id) return null
+            return {
+              id: emp.id,
+              name: emp.name || 'Unknown',
+              code: emp.employee_code || '—',
+              department: emp.departments?.name || '—',
+              designation: emp.designation || '—',
+              status: item.attendance_status || 'not_marked',
+            }
+          })
+          .filter((item): item is EnrolledEmployeeInfo => Boolean(item))
+          .sort((a, b) => a.name.localeCompare(b.name))
         setEnrolledList(mapped)
       } else {
         let resolved: Employee[] = []
         if (schedule.group_type === 'all') {
-          resolved = employees
+          resolved = activeEmployees
         } else if (schedule.group_type === 'department' && schedule.department_id) {
-          resolved = employees.filter(e => e.department_id === schedule.department_id)
+          resolved = activeEmployees.filter(e => e.department_id === schedule.department_id)
         }
         setEnrolledList(
           resolved.map(e => ({
@@ -212,16 +283,18 @@ export default function SchedulesPage() {
       }
     } catch (err) {
       console.error(err)
+      toast.error(extractErrorMessage(err, 'Failed to load enrolled roster'))
+      setEnrolledList([])
     } finally {
       setLoadingEnrolled(false)
     }
   }
 
-  // Resolve employees for form
+  // Resolve employees for form (preserving any already-enrolled inactive staff when editing)
   const resolveEmployees = (): Employee[] => {
-    if (form.group_type === 'all') return employees
+    if (form.group_type === 'all') return activeEmployees
     if (form.group_type === 'department' && form.department_id) {
-      return employees.filter(e => e.department_id === form.department_id)
+      return activeEmployees.filter(e => e.department_id === form.department_id)
     }
     if (form.group_type === 'selected') {
       return employees.filter(e => form.selected_employees.includes(e.id))
@@ -237,19 +310,19 @@ export default function SchedulesPage() {
   ) => {
     const resolvedIds = resolved.map(e => e.id)
     const resolvedSet = new Set(resolvedIds)
-    const dueDate = new Date(new Date(scheduledDate).getTime() + 7 * 24 * 60 * 60 * 1000)
-      .toISOString()
-      .split('T')[0]
+    const dueDate = computeDueDate(scheduledDate)
 
-    const [{ data: existingSe }, { data: existingAtt }, { data: existingHist }] = await Promise.all([
+    const [seRes, attRes, histRes] = await Promise.all([
       supabase.from('schedule_employees').select('employee_id').eq('schedule_id', scheduleId),
       supabase.from('attendance').select('employee_id').eq('schedule_id', scheduleId),
       supabase.from('employee_training_history').select('employee_id').eq('schedule_id', scheduleId),
     ])
+    const fetchErr = seRes.error || attRes.error || histRes.error
+    if (fetchErr) throw fetchErr
 
-    const existingSeSet = new Set((existingSe || []).map(r => r.employee_id))
-    const existingAttSet = new Set((existingAtt || []).map(r => r.employee_id))
-    const existingHistSet = new Set((existingHist || []).map(r => r.employee_id))
+    const existingSeSet = new Set((seRes.data || []).map(r => r.employee_id))
+    const existingAttSet = new Set((attRes.data || []).map(r => r.employee_id))
+    const existingHistSet = new Set((histRes.data || []).map(r => r.employee_id))
 
     const toAddSe = resolvedIds.filter(id => !existingSeSet.has(id))
     const toAddAtt = resolvedIds.filter(id => !existingAttSet.has(id))
@@ -284,7 +357,7 @@ export default function SchedulesPage() {
             employee_id: id,
             training_id: trainingId,
             schedule_id: scheduleId,
-            status: 'pending',
+            status: dueDate < toLocalDateString() ? 'overdue' : 'pending',
             due_date: dueDate,
           })),
           { onConflict: 'employee_id,schedule_id', ignoreDuplicates: true }
@@ -293,11 +366,13 @@ export default function SchedulesPage() {
     }
 
     if (toRemove.length > 0) {
-      await Promise.all([
+      const [delSe, delAtt, delHist] = await Promise.all([
         supabase.from('schedule_employees').delete().eq('schedule_id', scheduleId).in('employee_id', toRemove),
         supabase.from('attendance').delete().eq('schedule_id', scheduleId).in('employee_id', toRemove),
         supabase.from('employee_training_history').delete().eq('schedule_id', scheduleId).in('employee_id', toRemove),
       ])
+      const delErr = delSe.error || delAtt.error || delHist.error
+      if (delErr) throw delErr
     }
 
     return { added: toAddSe.length, removed: toRemove.length }
@@ -339,9 +414,16 @@ export default function SchedulesPage() {
 
       let scheduleId: string
       const resolved = resolveEmployees()
+      const trainingName = trainings.find(t => t.id === form.training_id)?.name || 'Training'
+      let successMsg = ''
 
       if (editing) {
-        const { error } = await supabase.from('training_schedules').update(payload).eq('id', editing.id)
+        const { error } = await supabase
+          .from('training_schedules')
+          .update(payload)
+          .eq('id', editing.id)
+          .select('id')
+          .single()
         if (error) throw error
         scheduleId = editing.id
 
@@ -352,13 +434,45 @@ export default function SchedulesPage() {
           resolved
         )
 
+        // Keep existing employee_training_history records aligned if course or date changed
+        if (form.scheduled_date !== editing.scheduled_date || form.training_id !== editing.training_id) {
+          const newDueDate = computeDueDate(form.scheduled_date)
+          const isNewDuePast = newDueDate < toLocalDateString()
+          const [updOpenHist, updDoneHist, updReschedHist] = await Promise.all([
+            supabase
+              .from('employee_training_history')
+              .update({
+                training_id: form.training_id,
+                due_date: newDueDate,
+                status: isNewDuePast ? 'overdue' : 'pending',
+              })
+              .eq('schedule_id', scheduleId)
+              .in('status', ['pending', 'overdue']),
+            supabase
+              .from('employee_training_history')
+              .update({
+                training_id: form.training_id,
+                completed_on: form.scheduled_date,
+              })
+              .eq('schedule_id', scheduleId)
+              .eq('status', 'completed'),
+            supabase
+              .from('employee_training_history')
+              .update({ training_id: form.training_id })
+              .eq('schedule_id', scheduleId)
+              .eq('status', 'rescheduled'),
+          ])
+          const syncDateErr = updOpenHist.error || updDoneHist.error || updReschedHist.error
+          if (syncDateErr) throw syncDateErr
+        }
+
         await logAudit({
           action: 'schedule_updated',
           entity_type: 'training_schedule',
           entity_id: editing.id,
           details: { ...payload, employee_count: resolved.length, added, removed },
         })
-        toast.success(`Schedule updated (${resolved.length} enrolled${added ? `, +${added} added` : ''}${removed ? `, -${removed} removed` : ''})`)
+        successMsg = `Schedule updated (${resolved.length} enrolled${added ? `, +${added} added` : ''}${removed ? `, -${removed} removed` : ''})`
       } else {
         const { data, error } = await supabase.from('training_schedules').insert(payload).select().single()
         if (error) throw error
@@ -374,16 +488,111 @@ export default function SchedulesPage() {
           entity_id: scheduleId,
           details: { ...payload, employee_count: resolved.length },
         })
-        toast.success(`Training scheduled with ${resolved.length} enrolled employees!`)
+        successMsg = `Training scheduled with ${resolved.length} enrolled employee${resolved.length === 1 ? '' : 's'}!`
       }
 
       setDialogOpen(false)
+
+      // Automatically record notifications & dispatch emails to selected target audience
+      if (resolved.length > 0 && (!editing || notifyByEmail)) {
+        try {
+          const notifyRes = await dispatchAutomaticScheduleNotifications({
+            scheduleId,
+            trainingId: form.training_id,
+            trainingName,
+            scheduledDate: form.scheduled_date,
+            trainerName: form.trainer_name.trim(),
+            notes: form.notes.trim() || null,
+            employees: resolved,
+            mailProvider,
+            sendEmails: notifyByEmail,
+          })
+
+          if (notifyRes.mode === 'emailjs') {
+            if (notifyRes.failedCount === 0) {
+              toast.success(`${successMsg} Sent automatic email to ${notifyRes.sentCount} employee(s).`)
+            } else {
+              toast.warning(
+                `${successMsg} Sent ${notifyRes.sentCount} email(s), ${notifyRes.failedCount} failed.`
+              )
+            }
+          } else if (notifyRes.mode === 'webmail') {
+            const to = notifyRes.emails.length === 1 ? notifyRes.emails[0] : ''
+            const bcc = notifyRes.emails.length > 1 ? notifyRes.emails.join(',') : ''
+            const providerLabel = getMailProviderLabel(mailProvider)
+
+            if (notifyRes.opened) {
+              setPendingMailBanner(null)
+              toast.success(
+                `${successMsg} Opening ${providerLabel} for ${notifyRes.emailCount} selected employee(s).`
+              )
+            } else {
+              setPendingMailBanner({
+                to,
+                bcc,
+                subject: notifyRes.subject,
+                body: notifyRes.body,
+                provider: mailProvider,
+                count: notifyRes.emailCount,
+                trainingName,
+              })
+              toast.success(`${successMsg} Email ready for ${notifyRes.emailCount} employee(s).`, {
+                action: {
+                  label: `Open ${providerLabel}`,
+                  onClick: () => dispatchEmail(mailProvider, to, bcc, notifyRes.subject, notifyRes.body),
+                },
+              })
+            }
+          } else {
+            toast.success(successMsg)
+          }
+        } catch (notifyErr) {
+          console.error('Notification dispatch error:', notifyErr)
+          toast.warning(`${successMsg} (Email notification could not be triggered automatically — use Send Alerts.)`)
+        }
+      } else {
+        toast.success(successMsg)
+      }
+
       loadAll()
     } catch (e) {
       console.error(e)
-      toast.error('Failed to save schedule')
+      toast.error(extractErrorMessage(e, 'Failed to save schedule'))
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleDeleteSchedule = async () => {
+    if (!deleteTarget) return
+    setDeleting(true)
+    try {
+      const trName = (deleteTarget as unknown as { trainings?: { name?: string } }).trainings?.name || 'Training Schedule'
+      const { error } = await supabase
+        .from('training_schedules')
+        .delete()
+        .eq('id', deleteTarget.id)
+        .select('id')
+        .single()
+      if (error) throw error
+
+      await logAudit({
+        action: 'schedule_deleted',
+        entity_type: 'training_schedule',
+        entity_id: deleteTarget.id,
+        details: { training: trName, scheduled_date: deleteTarget.scheduled_date },
+      })
+      toast.success(`Deleted schedule "${trName}" (${formatDate(deleteTarget.scheduled_date)})`)
+      if (selectedEventSchedule?.id === deleteTarget.id) {
+        setEventDetailOpen(false)
+        setSelectedEventSchedule(null)
+      }
+      setDeleteTarget(null)
+      await loadAll()
+    } catch (err) {
+      toast.error(extractErrorMessage(err, 'Failed to delete schedule'))
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -444,7 +653,7 @@ export default function SchedulesPage() {
   const goToToday = () => {
     const today = new Date()
     setCurrentDate(today)
-    setSelectedDateStr(today.toISOString().split('T')[0])
+    setSelectedDateStr(toLocalDateString(today))
   }
 
   // Month stats & Days Matrix calculation
@@ -487,7 +696,7 @@ export default function SchedulesPage() {
       })
     }
 
-    const todayStr = new Date().toISOString().split('T')[0]
+    const todayStr = toLocalDateString()
 
     for (let day = 1; day <= totalDaysInMonth; day++) {
       const dayStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
@@ -515,10 +724,10 @@ export default function SchedulesPage() {
       })
     }
 
-    // Calculate month stats
+    // Calculate month stats (exclude cancelled from active total)
     const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}`
     const monthSchedules = schedules.filter(s => s.scheduled_date.startsWith(monthPrefix))
-    const totalCount = monthSchedules.length
+    const totalCount = monthSchedules.filter(s => s.status !== 'cancelled').length
     const upcomingCount = monthSchedules.filter(s => s.status === 'planned').length
     const completedCount = monthSchedules.filter(s => s.status === 'completed').length
 
@@ -601,6 +810,49 @@ export default function SchedulesPage() {
           </Button>
         </div>
       </div>
+
+      {loadError && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadAll}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {pendingMailBanner && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+          <div className="flex items-center gap-2">
+            <Mail className="h-4 w-4 text-blue-600 flex-shrink-0" />
+            <span>
+              Browser blocked the automatic popup for <strong>{pendingMailBanner.trainingName}</strong> ({pendingMailBanner.count} recipient{pendingMailBanner.count === 1 ? '' : 's'}). Click to open email compose:
+            </span>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <Button
+              size="sm"
+              onClick={() => {
+                dispatchEmail(
+                  pendingMailBanner.provider,
+                  pendingMailBanner.to,
+                  pendingMailBanner.bcc,
+                  pendingMailBanner.subject,
+                  pendingMailBanner.body
+                )
+                setPendingMailBanner(null)
+              }}
+            >
+              <ExternalLink className="h-3.5 w-3.5 mr-1.5" /> Open {getMailProviderLabel(pendingMailBanner.provider)}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setPendingMailBanner(null)}>
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Two Tabs: List View and Calendar View */}
       <Tabs value={tab} onValueChange={v => setTab(v as 'list' | 'calendar')} className="space-y-4">
@@ -970,7 +1222,7 @@ export default function SchedulesPage() {
           {/* Header */}
           <div>
             <p className="text-indigo-600 dark:text-indigo-400 font-bold text-[11px] sm:text-xs tracking-wider uppercase mb-1">
-              TODAY'S SCHEDULE
+              {selectedDateStr === toLocalDateString() ? "TODAY'S SCHEDULE" : 'SELECTED DAY SCHEDULE'}
             </p>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
               {selectedDateFormatted}
@@ -1219,7 +1471,7 @@ export default function SchedulesPage() {
                 <Select value={form.group_type} onValueChange={v => setForm(f => ({ ...f, group_type: v as GroupType }))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All Employees ({employees.length})</SelectItem>
+                    <SelectItem value="all">All Employees ({activeEmployees.length})</SelectItem>
                     <SelectItem value="department">Specific Department</SelectItem>
                     <SelectItem value="selected">Selected Employees</SelectItem>
                   </SelectContent>
@@ -1255,7 +1507,11 @@ export default function SchedulesPage() {
             </div>
 
             {/* Individual Employee Selection Multi-select */}
-            {form.group_type === 'selected' && (
+            {form.group_type === 'selected' && (() => {
+              const selectableEmployees = employees.filter(
+                e => e.is_active || form.selected_employees.includes(e.id)
+              )
+              return (
               <div className="space-y-2 border rounded-xl p-3 bg-muted/20">
                 <div className="flex items-center justify-between">
                   <Label className="text-xs font-semibold">Select Employees ({form.selected_employees.length} selected)</Label>
@@ -1265,18 +1521,22 @@ export default function SchedulesPage() {
                     size="sm"
                     className="h-6 text-xs text-primary"
                     onClick={() => {
-                      const allIds = employees.map(e => e.id)
+                      const allIds = activeEmployees.map(e => e.id)
+                      const allActiveSelected =
+                        allIds.length > 0 && allIds.every(id => form.selected_employees.includes(id))
                       setForm(f => ({
                         ...f,
-                        selected_employees: f.selected_employees.length === allIds.length ? [] : allIds,
+                        selected_employees: allActiveSelected ? [] : allIds,
                       }))
                     }}
                   >
-                    {form.selected_employees.length === employees.length ? 'Deselect All' : 'Select All'}
+                    {activeEmployees.length > 0 && activeEmployees.every(e => form.selected_employees.includes(e.id))
+                      ? 'Deselect All'
+                      : 'Select All'}
                   </Button>
                 </div>
                 <div className="max-h-44 overflow-y-auto space-y-1.5 divide-y divide-border/50">
-                  {employees.map(emp => {
+                  {selectableEmployees.map(emp => {
                     const isChecked = form.selected_employees.includes(emp.id)
                     return (
                       <label key={emp.id} className="flex items-center gap-2.5 p-1.5 hover:bg-muted/40 rounded cursor-pointer text-xs">
@@ -1293,12 +1553,16 @@ export default function SchedulesPage() {
                         />
                         <span className="font-medium">{emp.name}</span>
                         <span className="text-muted-foreground font-mono text-[11px]">({emp.employee_code})</span>
+                        {!emp.is_active && (
+                          <span className="text-[10px] text-amber-700 font-medium">[Inactive]</span>
+                        )}
                       </label>
                     )
                   })}
                 </div>
               </div>
-            )}
+              )
+            })()}
 
             <div className="space-y-1.5">
               <Label>Session Notes / Agenda (Optional)</Label>
@@ -1309,12 +1573,123 @@ export default function SchedulesPage() {
                 onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
               />
             </div>
+
+            {/* Automatic Target Audience Email Notification Option */}
+            {(() => {
+              const previewTargets = resolveEmployees()
+              const emailCount = previewTargets.filter(e => Boolean(e.email?.trim())).length
+              return (
+                <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 dark:bg-blue-950/20 p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <Mail className="h-4 w-4 text-blue-600 mt-0.5 flex-shrink-0" />
+                      <div>
+                        <Label htmlFor="auto-notify-email" className="text-xs font-semibold text-slate-900 dark:text-slate-100 cursor-pointer">
+                          {editing ? 'Send Updated Email Notification to Target Audience' : 'Automatically Notify Target Audience via Email'}
+                        </Label>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          {previewTargets.length === 0
+                            ? 'Select target audience above to include recipients.'
+                            : `${emailCount} of ${previewTargets.length} selected employee${previewTargets.length === 1 ? '' : 's'} have an email address.`}
+                        </p>
+                      </div>
+                    </div>
+                    <Switch
+                      id="auto-notify-email"
+                      checked={notifyByEmail}
+                      onCheckedChange={setNotifyByEmail}
+                    />
+                  </div>
+
+                  {notifyByEmail && !isDirectEmailConfigured() && (
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-blue-200/60">
+                      <span className="text-[11px] text-muted-foreground">Open invitation draft automatically in:</span>
+                      <Select
+                        value={mailProvider}
+                        onValueChange={v => {
+                          const p = v as MailProvider
+                          setMailProvider(p)
+                          saveMailProvider(p)
+                        }}
+                      >
+                        <SelectTrigger className="w-[155px] h-8 text-xs bg-white dark:bg-slate-900">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="gmail">Gmail</SelectItem>
+                          <SelectItem value="outlook">Outlook Web</SelectItem>
+                          <SelectItem value="mailto">Mail App</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
           </div>
 
-          <DialogFooter className="gap-2 pt-3 border-t">
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={handleSave} disabled={saving}>
-              {saving ? 'Saving…' : editing ? 'Save Changes' : 'Schedule Session'}
+          <DialogFooter
+            className={
+              editing
+                ? 'gap-2 pt-3 border-t flex-col-reverse sm:flex-row sm:justify-between'
+                : 'gap-2 pt-3 border-t'
+            }
+          >
+            {editing && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="text-red-600 border-red-200 hover:bg-red-50"
+                disabled={saving}
+                onClick={() => {
+                  const target = editing
+                  setDialogOpen(false)
+                  setDeleteTarget(target)
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Delete Schedule
+              </Button>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              <Button variant="outline" onClick={() => setDialogOpen(false)} disabled={saving}>Cancel</Button>
+              <Button onClick={handleSave} disabled={saving}>
+                {saving ? 'Saving…' : editing ? 'Save Changes' : 'Schedule Session'}
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Schedule Confirmation Dialog */}
+      <Dialog open={!!deleteTarget} onOpenChange={open => !deleting && !open && setDeleteTarget(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-red-600">
+              <Trash2 className="h-5 w-5" />
+              Delete Training Schedule?
+            </DialogTitle>
+          </DialogHeader>
+          {deleteTarget && (
+            <div className="space-y-3 text-sm">
+              <p className="text-muted-foreground">
+                Are you sure you want to permanently delete{' '}
+                <span className="font-semibold text-foreground">
+                  {(deleteTarget as unknown as { trainings?: { name?: string } }).trainings?.name || 'this training session'}
+                </span>{' '}
+                scheduled on <span className="font-semibold text-foreground">{formatDate(deleteTarget.scheduled_date)}</span> (Trainer: {deleteTarget.trainer_name})?
+              </p>
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
+                This will permanently remove the schedule along with its enrolled employee roster, attendance records, linked training history entries, and attached quizzes. This action cannot be undone.
+              </div>
+            </div>
+          )}
+          <DialogFooter className="gap-2 pt-2">
+            <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={handleDeleteSchedule} disabled={deleting}>
+              {deleting ? 'Deleting…' : 'Delete Schedule'}
             </Button>
           </DialogFooter>
         </DialogContent>

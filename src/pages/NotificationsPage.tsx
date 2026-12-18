@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react'
 import { 
-  Mail, Send, Copy, ExternalLink, Users, BookOpen, AlertTriangle, 
-  CheckCircle2, Clock, Calendar, Check, FileQuestion, FolderOpen,
-  Sparkles, MessageSquare, Filter, ShieldAlert, Search, Eye
+  Mail, Send, Copy, ExternalLink, Users, 
+  Clock, Calendar, Check, FileQuestion, FolderOpen,
+  MessageSquare, ShieldAlert, Search, Eye, AlertTriangle
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { Button } from '@/components/ui/button'
@@ -13,9 +13,15 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
-import { formatDate } from '@/lib/utils'
+import { extractErrorMessage, formatDate, isHistoryOverdue, toLocalDateString } from '@/lib/utils'
+import {
+  type MailProvider,
+  getSavedMailProvider,
+  saveMailProvider,
+  dispatchEmail,
+} from '@/lib/mail'
 import { toast } from 'sonner'
-import type { TrainingSchedule, Employee, Training, Quiz, TrainingMaterial } from '@/types'
+import type { TrainingSchedule, Employee, Quiz, TrainingMaterial } from '@/types'
 
 interface EnrolledEmployeeInfo {
   employee: Employee
@@ -23,6 +29,7 @@ interface EnrolledEmployeeInfo {
   quizStatus?: string
   score?: number
   historyStatus?: string
+  dueDate?: string | null
 }
 
 type EmailTemplateType = 'invitation' | 'quiz_link' | 'materials' | 'reminder' | 'escalation'
@@ -145,7 +152,7 @@ hr@fluidcontrol.com`,
     subject: '[Reminder] Tomorrow: {Training_Name}',
     icon: Clock,
     badgeColor: 'bg-purple-100 text-purple-800',
-    generateBody: ({ employeeName, trainingName, date, trainer, materials, quiz }) =>
+    generateBody: ({ employeeName, trainingName, date, trainer, materials }) =>
 `Dear ${employeeName},
 
 This is a friendly reminder that your training session is scheduled for tomorrow:
@@ -190,85 +197,6 @@ hr@fluidcontrol.com`,
   },
 ]
 
-type MailProvider = 'gmail' | 'outlook' | 'mailto'
-
-function buildMailtoUrl(to: string, bcc: string, subject: string, body: string): string {
-  const cleanTo = to ? to.trim() : ''
-  const buildQs = (bodyText: string) => {
-    const params: string[] = []
-    if (bcc) params.push(`bcc=${encodeURIComponent(bcc)}`)
-    if (subject) params.push(`subject=${encodeURIComponent(subject)}`)
-    if (bodyText) params.push(`body=${encodeURIComponent(bodyText)}`)
-    return params.length > 0 ? `?${params.join('&')}` : ''
-  }
-
-  let url = `mailto:${cleanTo}${buildQs(body)}`
-  // Windows/browsers silently drop mailto: URLs longer than ~2000 chars
-  if (url.length > 1900 && body.length > 200) {
-    try {
-      navigator.clipboard?.writeText(body)
-    } catch {
-      // ignore clipboard errors
-    }
-    const suffix = '\n\n[Full message copied to clipboard — press Ctrl+V if truncated]'
-    let trimmedBody = body.slice(0, 700)
-    url = `mailto:${cleanTo}${buildQs(trimmedBody + suffix)}`
-    while (url.length > 1900 && trimmedBody.length > 100) {
-      trimmedBody = trimmedBody.slice(0, Math.floor(trimmedBody.length * 0.7))
-      url = `mailto:${cleanTo}${buildQs(trimmedBody + suffix)}`
-    }
-  }
-  return url
-}
-
-function buildWebmailUrl(provider: 'gmail' | 'outlook', to: string, bcc: string, subject: string, body: string): string {
-  const cleanTo = to ? to.trim() : ''
-  const params = new URLSearchParams()
-
-  if (provider === 'gmail') {
-    params.set('view', 'cm')
-    params.set('fs', '1')
-    if (cleanTo) params.set('to', cleanTo)
-    if (bcc) params.set('bcc', bcc)
-    if (subject) params.set('su', subject)
-    if (body) params.set('body', body)
-    return `https://mail.google.com/mail/?${params.toString()}`
-  }
-
-  if (cleanTo) params.set('to', cleanTo)
-  if (bcc) params.set('bcc', bcc)
-  if (subject) params.set('subject', subject)
-  if (body) params.set('body', body)
-  return `https://outlook.office.com/mail/deeplink/compose?${params.toString()}`
-}
-
-function dispatchEmail(provider: MailProvider, to: string, bcc: string, subject: string, body: string) {
-  if (provider === 'mailto') {
-    const url = buildMailtoUrl(to, bcc, subject, body)
-    const link = document.createElement('a')
-    link.href = url
-    link.style.display = 'none'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    return
-  }
-
-  const webUrl = buildWebmailUrl(provider, to, bcc, subject, body)
-  const opened = window.open(webUrl, '_blank', 'noopener,noreferrer')
-  if (!opened) {
-    // Fallback if popup was blocked: open via anchor or current tab redirect
-    const link = document.createElement('a')
-    link.href = webUrl
-    link.target = '_blank'
-    link.rel = 'noopener noreferrer'
-    link.style.display = 'none'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-  }
-}
-
 export default function NotificationsPage() {
   const [schedules, setSchedules] = useState<TrainingSchedule[]>([])
   const [selectedScheduleId, setSelectedScheduleId] = useState<string>('')
@@ -276,26 +204,15 @@ export default function NotificationsPage() {
   const [quiz, setQuiz] = useState<Quiz | null>(null)
   const [materials, setMaterials] = useState<TrainingMaterial[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [selectedTemplate, setSelectedTemplate] = useState<EmailTemplateType>('invitation')
   const [audienceFilter, setAudienceFilter] = useState<string>('all')
   const [search, setSearch] = useState<string>('')
-  const [mailProvider, setMailProvider] = useState<MailProvider>(() => {
-    try {
-      const saved = localStorage.getItem('fluidcontrol_mail_provider')
-      if (saved === 'gmail' || saved === 'outlook' || saved === 'mailto') return saved
-    } catch {
-      // ignore storage errors
-    }
-    return 'gmail'
-  })
+  const [mailProvider, setMailProvider] = useState<MailProvider>(getSavedMailProvider)
 
   const handleMailProviderChange = (provider: MailProvider) => {
     setMailProvider(provider)
-    try {
-      localStorage.setItem('fluidcontrol_mail_provider', provider)
-    } catch {
-      // ignore storage errors
-    }
+    saveMailProvider(provider)
   }
 
   // Preview Dialog State
@@ -319,21 +236,35 @@ export default function NotificationsPage() {
 
   const loadSchedules = async () => {
     setLoading(true)
-    const { data } = await supabase
-      .from('training_schedules')
-      .select('*, trainings(id, name, frequency), departments(name)')
-      .order('scheduled_date', { ascending: false })
+    setLoadError(null)
+    try {
+      const { data, error } = await supabase
+        .from('training_schedules')
+        .select('*, trainings(id, name, frequency), departments(name)')
+        .order('scheduled_date', { ascending: false })
 
-    const list = (data || []) as unknown as TrainingSchedule[]
-    setSchedules(list)
-    if (list.length > 0) {
-      setSelectedScheduleId(list[0].id)
+      if (error) throw error
+
+      const list = (data || []) as unknown as TrainingSchedule[]
+      setSchedules(list)
+      if (list.length > 0) {
+        const defaultSched = list.find(s => s.status !== 'cancelled') || list[0]
+        setSelectedScheduleId(defaultSched.id)
+      } else {
+        setSelectedScheduleId('')
+      }
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Failed to load training schedules from database')
+      setLoadError(msg)
+      toast.error(msg)
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   const loadEnrolledData = async (scheduleId: string) => {
     setLoading(true)
+    setLoadError(null)
     const sched = schedules.find(s => s.id === scheduleId)
     if (!sched) {
       setLoading(false)
@@ -341,14 +272,33 @@ export default function NotificationsPage() {
     }
 
     try {
-      const [{ data: seRows }, { data: allEmps }, { data: attRows }, { data: quizData }, { data: matData }, { data: histRows }] = await Promise.all([
+      const [seRes, empsRes, attRes, quizRes, matRes, histRes] = await Promise.all([
         supabase.from('schedule_employees').select('employee_id').eq('schedule_id', scheduleId),
-        supabase.from('employees').select('*, departments(name)').eq('is_active', true),
+        supabase.from('employees').select('*, departments(name)').order('name'),
         supabase.from('attendance').select('*').eq('schedule_id', scheduleId),
         supabase.from('quizzes').select('*').eq('schedule_id', scheduleId).maybeSingle(),
         supabase.from('training_materials').select('*').eq('training_id', sched.training_id),
         supabase.from('employee_training_history').select('*').eq('schedule_id', scheduleId),
       ])
+
+      const firstError = seRes.error || empsRes.error || attRes.error || quizRes.error || matRes.error || histRes.error
+      if (firstError) throw firstError
+
+      const seRows = seRes.data || []
+      const allEmps = empsRes.data || []
+      const attRows = attRes.data || []
+      const quizData = quizRes.data || null
+      const matData = matRes.data || []
+      const histRows = histRes.data || []
+
+      let quizResults: { employee_id: string; result_status: string; score: number }[] = []
+      if (quizData?.id) {
+        const { data: qrRows, error: qrErr } = await supabase
+          .from('quiz_results')
+          .select('employee_id, result_status, score')
+          .eq('quiz_id', quizData.id)
+        if (!qrErr && qrRows) quizResults = qrRows
+      }
 
       setQuiz((quizData || null) as Quiz | null)
       setMaterials((matData || []) as TrainingMaterial[])
@@ -356,38 +306,46 @@ export default function NotificationsPage() {
       let targetEmps: Employee[] = []
       const empsList = (allEmps || []) as unknown as Employee[]
 
-      if (seRows && seRows.length > 0) {
+      if (seRows.length > 0) {
         const empIds = new Set(seRows.map(r => r.employee_id))
         targetEmps = empsList.filter(e => empIds.has(e.id))
       } else if (sched.group_type === 'all') {
-        targetEmps = empsList
+        targetEmps = empsList.filter(e => e.is_active)
       } else if (sched.group_type === 'department' && sched.department_id) {
-        targetEmps = empsList.filter(e => e.department_id === sched.department_id)
+        targetEmps = empsList.filter(e => e.is_active && e.department_id === sched.department_id)
       }
 
       const mapped: EnrolledEmployeeInfo[] = targetEmps.map(emp => {
-        const att = attRows?.find(a => a.employee_id === emp.id)
-        const hist = histRows?.find(h => h.employee_id === emp.id)
+        const att = attRows.find(a => a.employee_id === emp.id)
+        const hist = histRows.find(h => h.employee_id === emp.id)
+        const qr = quizResults.find(q => q.employee_id === emp.id)
         return {
           employee: emp,
           attendanceStatus: att?.attendance_status || 'not_marked',
-          quizStatus: 'pending',
+          quizStatus: qr?.result_status || 'pending',
+          score: qr?.score,
           historyStatus: hist?.status || 'pending',
+          dueDate: hist?.due_date || null,
         }
       })
 
       setEnrolledEmployees(mapped)
     } catch (err) {
-      console.error(err)
-      toast.error('Failed to load enrolled employee data')
+      const msg = extractErrorMessage(err, 'Failed to load enrolled employee data')
+      setLoadError(msg)
+      toast.error(msg)
     } finally {
       setLoading(false)
     }
   }
 
+  const todayStr = toLocalDateString()
   const currentSchedule = schedules.find(s => s.id === selectedScheduleId)
   const currentTrainingName = (currentSchedule as unknown as { trainings: { name: string } })?.trainings?.name || 'Training'
   const currentTemplate = TEMPLATES.find(t => t.id === selectedTemplate) || TEMPLATES[0]
+
+  const isItemOverdue = (item: EnrolledEmployeeInfo) =>
+    isHistoryOverdue(item.historyStatus || 'pending', item.dueDate, todayStr)
 
   const filteredEmployees = enrolledEmployees.filter(item => {
     const matchSearch = !search || 
@@ -400,9 +358,13 @@ export default function NotificationsPage() {
     if (audienceFilter === 'all') return true
     if (audienceFilter === 'pending_attendance') return item.attendanceStatus === 'not_marked' || item.attendanceStatus === 'absent'
     if (audienceFilter === 'present_only') return item.attendanceStatus === 'present'
-    if (audienceFilter === 'overdue') return item.historyStatus === 'pending' || item.historyStatus === 'overdue'
+    if (audienceFilter === 'overdue') return isItemOverdue(item)
     return true
   })
+
+  const pendingAttCount = enrolledEmployees.filter(i => i.attendanceStatus === 'not_marked' || i.attendanceStatus === 'absent').length
+  const presentOnlyCount = enrolledEmployees.filter(i => i.attendanceStatus === 'present').length
+  const overdueFilterCount = enrolledEmployees.filter(i => isItemOverdue(i)).length
 
   const renderMessageForEmployee = (emp: Employee) => {
     const subject = currentTemplate.subject.replace('{Training_Name}', currentTrainingName)
@@ -427,16 +389,50 @@ export default function NotificationsPage() {
     toast.success(`Copied ${emails.length} recipient email(s) for Mass BCC!`)
   }
 
+  const logNotificationDispatches = async (recipients: Employee[], sourceLabel: string) => {
+    if (!selectedScheduleId || recipients.length === 0) return
+    const notifType =
+      selectedTemplate === 'escalation'
+        ? 'overdue'
+        : selectedTemplate === 'invitation'
+        ? 'new_training_assigned'
+        : 'reminder'
+    const nowIso = new Date().toISOString()
+    const rows = recipients
+      .filter(emp => Boolean(emp.id))
+      .map(emp => ({
+        type: notifType,
+        schedule_id: selectedScheduleId,
+        employee_id: emp.id,
+        message: `${currentTemplate.name} ${sourceLabel} dispatched to ${emp.name} (${emp.email})`,
+        sent_at: nowIso,
+        status: 'sent' as const,
+      }))
+    if (rows.length === 0) return
+    const { error } = await supabase.from('notifications').insert(rows)
+    if (error) {
+      console.warn('Notification log insert failed:', error.message)
+    }
+  }
+
   const handleOpenMassBcc = () => {
-    const emails = Array.from(new Set(filteredEmployees.map(e => e.employee.email).filter(Boolean)))
+    const validRecipients = filteredEmployees.map(e => e.employee).filter(e => Boolean(e.email?.trim()))
+    const emails = Array.from(new Set(validRecipients.map(e => e.email.trim())))
     if (emails.length === 0) {
       toast.error('No employee emails selected')
       return
     }
-    const sampleMsg = renderMessageForEmployee({ name: 'Team Member' } as Employee)
-    dispatchEmail(mailProvider, '', emails.join(','), sampleMsg.subject, sampleMsg.body)
+    const sampleMsg = renderMessageForEmployee({ name: emails.length === 1 ? validRecipients[0].name : 'Team Member' } as Employee)
+    dispatchEmail(
+      mailProvider,
+      emails.length === 1 ? emails[0] : '',
+      emails.length > 1 ? emails.join(',') : '',
+      sampleMsg.subject,
+      sampleMsg.body
+    )
+    void logNotificationDispatches(validRecipients, '(mass BCC)')
     const label = mailProvider === 'gmail' ? 'Gmail' : mailProvider === 'outlook' ? 'Outlook Web' : 'Mail app'
-    toast.success(`Opening ${label} with ${emails.length} BCC recipient(s)...`)
+    toast.success(`Opening ${label} with ${emails.length} recipient(s)...`)
   }
 
   const handleSendIndividual = (emp: Employee) => {
@@ -446,22 +442,14 @@ export default function NotificationsPage() {
     }
     const { subject, body } = renderMessageForEmployee(emp)
     dispatchEmail(mailProvider, emp.email, '', subject, body)
-
-    void Promise.resolve(supabase.from('notifications').insert({
-      type: selectedTemplate === 'escalation' ? 'overdue' : selectedTemplate === 'invitation' ? 'new_training_assigned' : 'reminder',
-      schedule_id: selectedScheduleId,
-      employee_id: emp.id,
-      message: `${currentTemplate.name} dispatched to ${emp.name} (${emp.email})`,
-      sent_at: new Date().toISOString(),
-      status: 'sent',
-    })).catch(() => {})
+    void logNotificationDispatches([emp], '')
 
     const label = mailProvider === 'gmail' ? 'Gmail' : mailProvider === 'outlook' ? 'Outlook Web' : 'Mail app'
     toast.success(`Redirecting to ${label} for ${emp.name}`)
   }
 
   const openPreview = (emp?: Employee) => {
-    const targetEmp = emp || filteredEmployees[0]?.employee || { name: '[Employee Name]', email: 'employee@fluidcontrol.com' } as Employee
+    const targetEmp = emp || filteredEmployees[0]?.employee || ({ id: '', name: '[Employee Name]', email: '' } as Employee)
     setPreviewEmployee(targetEmp)
     const { subject, body } = renderMessageForEmployee(targetEmp)
     setCustomSubject(subject)
@@ -479,18 +467,13 @@ export default function NotificationsPage() {
   }
 
   const handleSendFromPreview = () => {
-    if (!previewEmployee) return
+    if (!previewEmployee?.id || !previewEmployee.email) {
+      toast.error('Select a participant with a valid email address to send')
+      return
+    }
     setPreviewOpen(false)
     dispatchEmail(mailProvider, previewEmployee.email, '', customSubject, customBody)
-
-    void Promise.resolve(supabase.from('notifications').insert({
-      type: selectedTemplate === 'escalation' ? 'overdue' : selectedTemplate === 'invitation' ? 'new_training_assigned' : 'reminder',
-      schedule_id: selectedScheduleId,
-      employee_id: previewEmployee.id,
-      message: `${currentTemplate.name} preview dispatched to ${previewEmployee.name} (${previewEmployee.email})`,
-      sent_at: new Date().toISOString(),
-      status: 'sent',
-    })).catch(() => {})
+    void logNotificationDispatches([previewEmployee], '(preview)')
 
     const label = mailProvider === 'gmail' ? 'Gmail' : mailProvider === 'outlook' ? 'Outlook Web' : 'Mail app'
     toast.success(`Redirecting to ${label} for ${previewEmployee.name}`)
@@ -518,6 +501,7 @@ export default function NotificationsPage() {
           <Button
             variant="outline"
             size="sm"
+            disabled={loading || filteredEmployees.length === 0}
             onClick={handleCopyAllEmails}
             title="Copy All Participant Emails"
             className="flex-1 sm:flex-none border-slate-300 hover:bg-slate-100"
@@ -527,6 +511,7 @@ export default function NotificationsPage() {
           <Button
             variant="outline"
             size="sm"
+            disabled={loading || filteredEmployees.length === 0}
             onClick={handleOpenMassBcc}
             title="Open Mass BCC in Mail"
             className="flex-1 sm:flex-none border-slate-300 hover:bg-slate-100"
@@ -542,6 +527,18 @@ export default function NotificationsPage() {
           </Button>
         </div>
       </div>
+
+      {loadError && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadSchedules}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {/* Main Clean Card Container matching Employees & Trainings */}
       <Card>
@@ -570,7 +567,7 @@ export default function NotificationsPage() {
                     const trName = (s as unknown as { trainings: { name: string } })?.trainings?.name || 'Training'
                     return (
                       <SelectItem key={s.id} value={s.id}>
-                        {trName} — {formatDate(s.scheduled_date)}
+                        {trName} — {formatDate(s.scheduled_date)}{s.status === 'cancelled' ? ' [Cancelled]' : ''}
                       </SelectItem>
                     )
                   })}
@@ -602,9 +599,9 @@ export default function NotificationsPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Participants ({enrolledEmployees.length})</SelectItem>
-                  <SelectItem value="pending_attendance">Pending / Absent</SelectItem>
-                  <SelectItem value="present_only">Present Only</SelectItem>
-                  <SelectItem value="overdue">Overdue Records</SelectItem>
+                  <SelectItem value="pending_attendance">Pending / Absent ({pendingAttCount})</SelectItem>
+                  <SelectItem value="present_only">Present Only ({presentOnlyCount})</SelectItem>
+                  <SelectItem value="overdue">Overdue Records ({overdueFilterCount})</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -628,7 +625,13 @@ export default function NotificationsPage() {
                 </div>
                 <div>
                   <span className="font-semibold text-foreground">Group: </span>
-                  <span className="capitalize">{currentSchedule.group_type}</span>
+                  <span>
+                    {currentSchedule.group_type === 'department'
+                      ? `Dept: ${(currentSchedule as unknown as { departments?: { name?: string } })?.departments?.name || '—'}`
+                      : currentSchedule.group_type === 'all'
+                      ? 'All Employees'
+                      : 'Selected Staff'}
+                  </span>
                 </div>
               </div>
 
@@ -766,8 +769,10 @@ export default function NotificationsPage() {
               <div className="p-3 bg-muted/40 rounded-xl text-xs flex items-center justify-between border">
                 <div>
                   <span className="text-muted-foreground">Recipient: </span>
-                  <span className="font-semibold text-foreground">{previewEmployee.name}</span>{' '}
-                  <span className="text-muted-foreground">({previewEmployee.email})</span>
+                  <span className="font-semibold text-foreground">{previewEmployee.name}</span>
+                  {previewEmployee.email && (
+                    <span className="text-muted-foreground"> ({previewEmployee.email})</span>
+                  )}
                 </div>
                 <Badge variant="outline" className="bg-white">
                   {currentTemplate.name}
@@ -811,7 +816,12 @@ export default function NotificationsPage() {
                 <Button variant="outline" size="sm" onClick={() => setPreviewOpen(false)}>
                   Close
                 </Button>
-                <Button size="sm" onClick={handleSendFromPreview} className="bg-primary text-white">
+                <Button
+                  size="sm"
+                  disabled={!previewEmployee?.id || !previewEmployee.email}
+                  onClick={handleSendFromPreview}
+                  className="bg-primary text-white"
+                >
                   <Send className="h-3.5 w-3.5 mr-1.5" /> Open in {mailProvider === 'gmail' ? 'Gmail' : mailProvider === 'outlook' ? 'Outlook' : 'Mail App'}
                 </Button>
               </div>

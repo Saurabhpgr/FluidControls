@@ -25,9 +25,6 @@ export default defineConfig({
             if (id.includes('react') || id.includes('react-dom') || id.includes('react-router-dom')) {
               return 'vendor-react'
             }
-            if (id.includes('@fullcalendar')) {
-              return 'vendor-fullcalendar'
-            }
             if (id.includes('jspdf')) {
               return 'vendor-pdf'
             }

@@ -16,7 +16,7 @@
 | **4. Production Preview HTTP Smoke Test (`vite preview`)** | Built SPA serving check on `127.0.0.1:4179` | **PASS** | `HTTP 200`, `1302` bytes HTML, `<div id="root">` present |
 | **5. Data Reconciliation Suite (`npm run test:reconciliation`)** | Live Supabase table connectivity, RLS anon isolation, FK & parity assertions | **PASS (Anon Scope)** | `18 / 18` assertions passed — *Note: test-runner `admin@fluidcontrol.com` login failed, so DB reads ran as `anon` (0 rows returned via RLS)* |
 | **6. Employee Code Integrity Suite (`npm run test:employee-code`)** | Format regex, 1,000-code sequence uniqueness, FK joins, bulk import edge cases, RLS write guard | **PASS (Anon/Sim Scope)** | `1015 / 1015` assertions passed — *Note: DB writes blocked by RLS (`new row violates row-level security policy`), verifying RLS protection* |
-| **7. Live Supabase Diagnostic Probe** | Auth test-user check, all 13 tables, RPCs, Storage buckets | **PARTIAL / FINDINGS** | All 13 tables exist & enforce RLS; `refresh_overdue_training_statuses` RPC missing (`PGRST202`) on live Supabase |
+| **7. Live Supabase Diagnostic Probe** | Auth test-user check, all 12 active tables, RPCs, Storage buckets | **HISTORICAL (Dec 11 Snapshot)** | On 2026-12-11, tables enforced RLS (`visible_count=0`); `refresh_overdue_training_statuses` required re-running `database_setup.sql` (since updated with `purge_expired_training_deletions` & 12-table cleanup) |
 
 ---
 

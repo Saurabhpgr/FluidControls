@@ -1,46 +1,43 @@
-# FluidControl ETMS — Architecture & Data Flow
+# FluidControl ETMCS — System Architecture & Data Flow
 
-This document details the system design, database schema, data flows, and security architecture of the **FluidControl Employee Training Management System**.
+This document describes the verified software architecture, data flows, database schema, and export pipeline of the **Employee Training Management and Compliance System (ETMCS)** as implemented in the repository.
 
 ---
 
-## 1. High-Level Architecture Diagram
+## 1. High-Level Architecture
 
 ```
-+-------------------------------------------------------------------------+
-|                              CLIENT TIER                                |
-|   React 18 + TypeScript + Tailwind CSS + Lucide Icons + jsPDF / SheetJS |
-|                                                                         |
-|  [ Dashboard ]  [ Trainings ]  [ Employees ]  [ Schedules ] [ Attendance]
-|  [ Calendar  ]  [ Quizzes   ]  [ Materials ]  [ Alerts    ] [ Reports   ]
-+------------------------------------+------------------------------------+
-                                     |
-                         HTTPS / PostgREST / WSS
-                                     |
-+------------------------------------v------------------------------------+
-|                         BACKEND SERVICES (Supabase)                     |
-|                                                                         |
-|  +-------------------+  +-------------------+  +---------------------+  |
-|  |   Supabase Auth   |  | PostgREST API     |  | Supabase Storage    |  |
-|  |   (JWT / Session) |  | (Row Level Sec.)  |  | (Materials & Docs)  |  |
-|  +-------------------+  +-------------------+  +---------------------+  |
-|                                                                         |
-|  +-------------------------------------------------------------------+  |
-|  |                     PostgreSQL Database Engine                    |  |
-|  |  - trainings                 - employees                          |  |
-|  |  - departments               - training_schedules                 |  |
-|  |  - schedule_employees        - attendance                         |  |
-|  |  - employee_training_history - quizzes                            |  |
-|  |  - training_materials        - notifications                      |  |
-|  |  - audit_logs                                                     |  |
-|  +-------------------------------------------------------------------+  |
-|                                                                         |
-|  +-------------------+                          +--------------------+  |
-|  |   pg_cron Engine  |                          |   Edge Functions   |  |
-|  |   (Daily Overdue) | -----------------------> | (Send Reminders)   |  |
-|  +-------------------+                          +--------------------+  |
-+-------------------------------------------------------------------------+
++-----------------------------------------------------------------------------+
+|                         CLIENT TIER (Browser SPA)                           |
+|   React 19.3 + TypeScript ~6.0 + Vite 8.3 + Tailwind CSS 3.4 + Radix UI     |
+|   Recharts + jsPDF / jspdf-autotable + SheetJS (xlsx) + Sonner + Lucide     |
+|                                                                             |
+|  [ Dashboard ]  [ Trainings ]  [ Schedules (List/Calendar) ] [ Employees ]  |
+|  [ Attendance ] [ Quizzes   ]  [ Materials ]  [ Emails & Alerts ] [ Reports ]
++--------------------------------------+--------------------------------------+
+                                       |
+                        HTTPS / PostgREST / Auth / Storage API
+                                       |
++--------------------------------------v--------------------------------------+
+|                      BACKEND TIER (Supabase Cloud BaaS)                     |
+|                                                                             |
+|  +--------------------+  +--------------------+  +-----------------------+  |
+|  |   Supabase Auth    |  |   PostgREST API    |  |   Supabase Storage    |  |
+|  | (Password / Google |  |  (RLS Enforced via |  | (`training-materials` |  |
+|  |   OAuth + JWT)     |  |  authenticated)    |  |    50 MB Bucket)      |  |
+|  +--------------------+  +--------------------+  +-----------------------+  |
+|                                                                             |
+|  +-----------------------------------------------------------------------+  |
+|  |                  PostgreSQL Database (12 Tables + 3 RPCs)             |  |
+|  |  departments | trainings | employees | training_schedules |           |  |
+|  |  schedule_employees | attendance | employee_training_history |        |  |
+|  |  quizzes | quiz_results | training_materials | notifications |        |  |
+|  |  audit_log                                                            |  |
+|  +-----------------------------------------------------------------------+  |
++-----------------------------------------------------------------------------+
 ```
+
+> **Architecture Note:** There is no custom Node/Express backend, `pg_cron` job, or deployed Supabase Edge Function in this repository. Business transactions run either through authenticated PostgREST queries or through PostgreSQL `SECURITY DEFINER` RPCs invoked from the React SPA.
 
 ---
 
@@ -50,57 +47,49 @@ This document details the system design, database schema, data flows, and securi
 sequenceDiagram
     autonumber
     actor HR as HR Administrator
-    participant UI as FluidControl ETMS App
-    participant DB as PostgreSQL Database
-    participant Cron as pg_cron / Edge Function
+    participant App as React SPA (ETMCS)
+    participant Auth as Supabase Auth
+    participant DB as PostgreSQL (RLS + RPCs)
+    participant Mail as Mail Provider / EmailJS
 
-    HR->>UI: 1. Create Training Course (Master)
-    UI->>DB: INSERT INTO trainings
-    HR->>UI: 2. Schedule Training (Target: Dept/All/Selected)
-    UI->>DB: INSERT INTO training_schedules & schedule_employees
-    HR->>UI: 3. Download PDF Attendance Sheet (for physical sign-off)
-    UI-->>HR: Generates printable PDF with signature lines
-    HR->>UI: 4. Mark Attendance (Present / Absent)
-    UI->>DB: Call mark_attendance_atomic() RPC
-    DB->>DB: Atomically insert/update attendance & employee_training_history
-    Cron->>DB: 5. Daily check: Update pending history with due_date < NOW() to 'overdue'
-    Cron->>UI: 6. Push real-time notification to Notification Center
+    HR->>App: Sign in via Email/Password or Google OAuth
+    App->>Auth: Authenticate & verify HR allow-list
+    HR->>App: Create Training Program (/trainings)
+    App->>DB: INSERT INTO trainings
+    HR->>App: Schedule Session & Target Audience (/schedules)
+    App->>DB: INSERT training_schedules + schedule_employees + attendance + employee_training_history
+    App->>DB: INSERT notifications (new_training_assigned)
+    App->>Mail: Open Gmail/Outlook/mailto draft (or EmailJS API if configured)
+    HR->>App: Download Printable PDF Sheet or Mark Attendance (/attendance)
+    App->>DB: RPC mark_attendance_and_update_history() (with client fallback)
+    DB->>DB: Update attendance, set completed/pending/overdue, mark prior overdue as rescheduled
+    HR->>App: Open Dashboard (/dashboard) or Reports (/reports)
+    App->>DB: RPC refresh_overdue_training_statuses() + SELECT compliance tables
 ```
 
 ---
 
-## 3. Database Schema Overview
+## 3. Verified Database Schema Overview (12 Tables)
 
-| Table | Purpose | Key Constraints |
+| Table | Purpose | Key Constraints & Relationships |
 |---|---|---|
-| `departments` | Organizational units (e.g. Production, QA, HR). | `id` PK, `name` UNIQUE NOT NULL |
-| `employees` | Employee master records with department mapping. | `id` PK, `employee_code` UNIQUE, `email` format check |
-| `trainings` | Master list of training courses & frequencies. | `id` PK, `name` UNIQUE NOT NULL |
-| `training_schedules` | Scheduled sessions linked to a training and trainer. | `id` PK, `training_id` FK, `scheduled_date` |
-| `schedule_employees` | Junction table resolving employees assigned to a schedule. | Composite UNIQUE (`schedule_id`, `employee_id`) |
-| `attendance` | Marked attendance status (present / absent) per employee. | Composite UNIQUE (`schedule_id`, `employee_id`) |
-| `employee_training_history` | Historical compliance log per employee and training cycle. | `status` CHECK ('completed', 'pending', 'overdue') |
-| `quizzes` | Assessment form links and passing scores. | `schedule_id` FK, `form_link` NOT NULL |
-| `training_materials` | Uploaded document assets (PDF, video links). | `training_id` FK, `file_url` |
-| `notifications` | System alerts, overdue warnings, reminder emails. | `status` ('pending', 'sent', 'failed') |
-| `system_settings` | Zero-hardcoding configuration store for HR rules, branding, and templates. | `key` PK, `value` JSONB NOT NULL |
-| `audit_log` | Append-only system security and change audit trail. | PostgreSQL trigger `trg_protect_audit_log` forbids `UPDATE`/`DELETE` |
+| `departments` | Organizational units | `id` PK, `name` UNIQUE NOT NULL |
+| `trainings` | Master training catalog & frequencies | `id` PK, `frequency` CHECK (6 values), `is_active`, `scheduled_delete_at` |
+| `employees` | Workforce directory | `id` PK, `employee_code` UNIQUE (`^FC[0-9A-Za-z_-]{2,}$`, sequence `employee_code_seq`, immutable trigger), `department_id` FK (`ON DELETE RESTRICT`) |
+| `training_schedules` | Scheduled training sessions | `id` PK, `training_id` FK (`RESTRICT`), `department_id` FK (`RESTRICT`), `group_type` & `status` CHECKs |
+| `schedule_employees` | Resolved target roster per session | `UNIQUE(schedule_id, employee_id)`, `ON DELETE CASCADE` |
+| `attendance` | Attendance marks (`present`/`absent`/`not_marked`) | `UNIQUE(schedule_id, employee_id)`, `ON DELETE CASCADE` |
+| `employee_training_history` | Compliance & overdue tracking ledger | `status` CHECK (`completed`, `pending`, `overdue`, `rescheduled`), `UNIQUE(employee_id, schedule_id)` |
+| `quizzes` | External Google Form quiz links per schedule | `schedule_id` FK (`ON DELETE CASCADE`) |
+| `quiz_results` | Optional quiz scores table (queried by Alerts) | `quiz_id` & `employee_id` FKs (`ON DELETE CASCADE`), `UNIQUE(quiz_id, employee_id)` |
+| `training_materials` | Uploaded files & links per training | `training_id` FK (`ON DELETE CASCADE`), `resource_type` CHECK (`pdf`,`video`,`link`,`doc`) |
+| `notifications` | Dispatched/queued alert history | `type` & `status` CHECKs, FKs `ON DELETE SET NULL` |
+| `audit_log` | Immutable append-only audit table | Protected by `trg_protect_audit_log` (`BEFORE UPDATE OR DELETE`). *Note: `src/lib/audit.ts` is currently disabled as a no-op stub.* |
 
 ---
 
-## 4. Zero-Hardcoding Architecture
+## 4. Document & Export Pipeline
 
-All operational parameters, training recurrence frequencies, company profile details, email reminder copy, and compliance thresholds reside in `system_settings` in PostgreSQL:
-1. **Dynamic Load**: Components read configurations via `getSystemSetting()` in `src/lib/settings.ts`.
-2. **In-Memory Cache**: Settings are cached for 60 seconds to eliminate redundant network roundtrips.
-3. **HR Administration**: HR administrators manage all settings directly via `/settings` without touching code or triggering redeployments.
-4. **CI Guard**: Automated script `npm run check-hardcoding` validates that future commits do not introduce static business branch rules or hardcoded constants.
-
----
-
-## 5. Document & Export Generation Pipeline
-
-- **PDF Generation**: High-performance client-side rendering via `jspdf` and `jspdf-autotable`. Includes automatic page numbering, corporate header, table splitting with repeating column headers, and color-coded status badges.
-- **Excel & CSV Generation**: Powered by `xlsx` and custom UTF-8 BOM encoding. User input is sanitized through `sanitizeFormulaInjection()` in `src/lib/excel.ts` to neutralize Formula Injection (DDE) vectors (`=`, `+`, `-`, `@`).
-- **Print Layout**: Media print stylesheet rules in `index.css` and dedicated zero-margin iframe print renderers ensure pixel-perfect physical document output.
-
+- **Vector PDFs (`src/lib/pdf.ts`):** Uses `jspdf` and `jspdf-autotable` to generate Printable Attendance Sheets (`exportAttendanceSheetPdf`), Compliance Reports (`exportComplianceReportPdf`), and Individual Employee History Summaries (`exportEmployeeHistoryPdf`).
+- **Spreadsheet Exports & Imports (`src/lib/excel.ts`):** Uses SheetJS (`xlsx`) for `.xlsx` export, `.xlsx`/`.csv` bulk employee import parsing, and DDE/Formula Injection escaping (`sanitizeCellValue()`).
+- **Print Support (`ReportsPage.tsx`, `src/index.css`):** Uses a hidden iframe print renderer on Reports plus `@media print` CSS rules.

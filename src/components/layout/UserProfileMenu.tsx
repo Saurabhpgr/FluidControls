@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { 
   User, Shield, Mail, Building2, KeyRound, LogOut, CheckCircle, 
-  Clock, Camera, Phone, Pencil, Trash2, Image, Video, RefreshCw, X 
+  Clock, Camera, Phone, Pencil, Trash2, Image 
 } from 'lucide-react'
 import { useAuth, UserProfile } from '@/contexts/AuthContext'
 import { supabase } from '@/lib/supabase'

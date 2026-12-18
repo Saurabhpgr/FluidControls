@@ -11,13 +11,34 @@ export function formatDate(date: string | Date | null | undefined): string {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 
-export function formatDateTime(date: string | Date | null | undefined): string {
-  if (!date) return '—'
-  const d = new Date(date)
-  return d.toLocaleString('en-IN', { 
-    day: '2-digit', month: 'short', year: 'numeric',
-    hour: '2-digit', minute: '2-digit' 
-  })
+export function toLocalDateString(date: Date = new Date()): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function computeDueDate(scheduledDate: string, offsetDays = 7): string {
+  const d = new Date(scheduledDate)
+  d.setDate(d.getDate() + offsetDays)
+  return toLocalDateString(d)
+}
+
+export function isHistoryOverdue(
+  status: string,
+  dueDate: string | null | undefined,
+  todayStr: string
+): boolean {
+  return status === 'overdue' || (status === 'pending' && Boolean(dueDate) && (dueDate as string) < todayStr)
+}
+
+export function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message
+    if (typeof msg === 'string' && msg.trim()) return msg
+  }
+  return fallback
 }
 
 export function getStatusColor(status: string): string {
@@ -48,35 +69,4 @@ export function getFrequencyLabel(frequency: string): string {
     case 'as_required': return 'As Required'
     default: return frequency
   }
-}
-
-export function getCalendarEventColor(status: string): string {
-  switch (status) {
-    case 'planned': return '#3B82F6'
-    case 'ongoing': return '#F59E0B'
-    case 'completed': return '#10B981'
-    case 'cancelled': return '#EF4444'
-    default: return '#6B7280'
-  }
-}
-
-export function addDaysToFrequency(date: Date, frequency: string): Date {
-  const d = new Date(date)
-  switch (frequency) {
-    case 'monthly': d.setMonth(d.getMonth() + 1); break
-    case 'quarterly': d.setMonth(d.getMonth() + 3); break
-    case 'half_yearly': d.setMonth(d.getMonth() + 6); break
-    case 'yearly': d.setFullYear(d.getFullYear() + 1); break
-  }
-  return d
-}
-
-export function isOverdue(dueDate: string | null | undefined): boolean {
-  if (!dueDate) return false
-  return new Date(dueDate) < new Date()
-}
-
-export function truncateText(text: string, maxLength: number): string {
-  if (text.length <= maxLength) return text
-  return text.substring(0, maxLength) + '...'
 }

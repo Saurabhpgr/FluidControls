@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="720" viewBox="0 0 1400 720" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1E293B"/>
+    </marker>
+  </defs>
+  <rect width="1400" height="720" fill="#F8FAFC"/>
+  <rect x="0" y="0" width="1400" height="65" fill="#0F172A"/>
+  <text x="40" y="40" font-size="22" font-weight="700" fill="#FFFFFF">Compliance Lifecycle &amp; State Transitions (Pending vs. Overdue vs. Completed vs. Rescheduled)</text>
+
+  <!-- Step boxes -->
+  <rect x="55" y="135" width="240" height="110" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+  <text x="175" y="172" font-size="15" font-weight="700" fill="#1E3A8A" text-anchor="middle">1. Schedule Created</text>
+  <text x="175" y="196" font-size="12" fill="#334155" text-anchor="middle">attendance = not_marked</text>
+  <text x="175" y="216" font-size="12" fill="#334155" text-anchor="middle">history = pending (+7d due)</text>
+
+  <rect x="380" y="135" width="230" height="110" rx="12" fill="#FEFCE8" stroke="#CA8A04" stroke-width="2"/>
+  <text x="495" y="172" font-size="15" font-weight="700" fill="#854D0E" text-anchor="middle">2. PENDING</text>
+  <text x="495" y="196" font-size="12" fill="#334155" text-anchor="middle">Awaiting session OR inside</text>
+  <text x="495" y="216" font-size="12" fill="#334155" text-anchor="middle">7-day post-absence grace</text>
+
+  <rect x="740" y="95" width="260" height="105" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="2.5"/>
+  <text x="870" y="135" font-size="16" font-weight="700" fill="#065F46" text-anchor="middle">3A. COMPLETED</text>
+  <text x="870" y="158" font-size="12" fill="#334155" text-anchor="middle">Marked Present via RPC</text>
+  <text x="870" y="178" font-size="12" fill="#334155" text-anchor="middle">completed_on = scheduled_date</text>
+
+  <rect x="740" y="245" width="260" height="115" rx="12" fill="#FEF2F2" stroke="#DC2626" stroke-width="2.5"/>
+  <text x="870" y="285" font-size="16" font-weight="700" fill="#991B1B" text-anchor="middle">3B. OVERDUE</text>
+  <text x="870" y="308" font-size="12" fill="#334155" text-anchor="middle">Marked Absent &amp; due_date &lt; today</text>
+  <text x="870" y="328" font-size="12" fill="#334155" text-anchor="middle">Promoted by refresh_overdue RPC</text>
+
+  <rect x="1090" y="245" width="250" height="115" rx="12" fill="#F3E8FF" stroke="#7C3AED" stroke-width="2"/>
+  <text x="1215" y="285" font-size="15" font-weight="700" fill="#5B21B6" text-anchor="middle">4. RESCHEDULED</text>
+  <text x="1215" y="308" font-size="12" fill="#334155" text-anchor="middle">Old overdue row superseded;</text>
+  <text x="1215" y="328" font-size="12" fill="#334155" text-anchor="middle">excluded from denominator</text>
+
+  <!-- Transitions -->
+  <line x1="295" y1="190" x2="380" y2="190" stroke="#1E293B" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="610" y1="168" x2="740" y2="145" stroke="#059669" stroke-width="2.2" marker-end="url(#arr)"/>
+  <text x="675" y="142" font-size="11.5" font-weight="600" fill="#065F46" text-anchor="middle">Present</text>
+
+  <line x1="610" y1="215" x2="740" y2="295" stroke="#DC2626" stroke-width="2.2" marker-end="url(#arr)"/>
+  <text x="668" y="275" font-size="11.5" font-weight="600" fill="#991B1B" text-anchor="middle">Absent &gt;7d</text>
+
+  <line x1="1000" y1="302" x2="1090" y2="302" stroke="#7C3AED" stroke-width="2.2" marker-end="url(#arr)"/>
+  <text x="1045" y="288" font-size="11.5" font-weight="600" fill="#5B21B6" text-anchor="middle">Reassign</text>
+
+  <path d="M 1215 245 Q 1215 145 1000 145" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="1125" y="135" font-size="11.5" font-weight="600" fill="#065F46" text-anchor="middle">New Session Attended</text>
+
+  <!-- Training Catalog 7-day deletion flow -->
+  <rect x="55" y="435" width="1285" height="230" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+  <text x="85" y="472" font-size="16" font-weight="700" fill="#0F172A">Training Catalog Governance Flow (Active vs. Deactivated vs. 7-Day Delayed Permanent Deletion)</text>
+
+  <rect x="85" y="510" width="240" height="100" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+  <text x="205" y="548" font-size="14" font-weight="700" fill="#065F46" text-anchor="middle">Active Training</text>
+  <text x="205" y="572" font-size="12" fill="#334155" text-anchor="middle">is_active = true</text>
+  <text x="205" y="592" font-size="12" fill="#334155" text-anchor="middle">Available in new Schedules</text>
+
+  <rect x="415" y="510" width="240" height="100" rx="10" fill="#F1F5F9" stroke="#64748B" stroke-width="2"/>
+  <text x="535" y="548" font-size="14" font-weight="700" fill="#334155" text-anchor="middle">Inactive (Soft Disabled)</text>
+  <text x="535" y="572" font-size="12" fill="#475569" text-anchor="middle">is_active = false</text>
+  <text x="535" y="592" font-size="12" fill="#475569" text-anchor="middle">Preserves historical reports</text>
+
+  <rect x="745" y="510" width="275" height="100" rx="10" fill="#FEF2F2" stroke="#DC2626" stroke-width="2"/>
+  <text x="882" y="548" font-size="14" font-weight="700" fill="#991B1B" text-anchor="middle">Deletes in 7d (Grace Window)</text>
+  <text x="882" y="572" font-size="12" fill="#334155" text-anchor="middle">scheduled_delete_at = now + 7d</text>
+  <text x="882" y="592" font-size="12" fill="#334155" text-anchor="middle">Only if 0 schedules/history; Restorable</text>
+
+  <rect x="1095" y="510" width="220" height="100" rx="10" fill="#0F172A"/>
+  <text x="1205" y="548" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">Permanently Purged</text>
+  <text x="1205" y="572" font-size="12" fill="#CBD5E1" text-anchor="middle">purge_expired_training_</text>
+  <text x="1205" y="592" font-size="12" fill="#CBD5E1" text-anchor="middle">deletions() RPC on /trainings</text>
+
+  <line x1="325" y1="560" x2="415" y2="560" stroke="#475569" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="655" y1="560" x2="745" y2="560" stroke="#DC2626" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="1020" y1="560" x2="1095" y2="560" stroke="#0F172A" stroke-width="2" marker-end="url(#arr)"/>
+</svg>

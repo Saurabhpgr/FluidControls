@@ -105,8 +105,8 @@ In the extraordinary event of a legal name change, corporate acquisition ID migr
 >    ALTER TABLE employees ENABLE TRIGGER trg_protect_employee_code;
 >    
 >    -- Insert audit log entry
->    INSERT INTO audit_logs (action, entity_type, entity_id, details)
->    VALUES ('employee_code_superuser_correction', 'employee', 'TARGET-EMPLOYEE-UUID', 
+>    INSERT INTO audit_log (action, entity_type, entity_id, performed_by, details)
+>    VALUES ('employee_code_superuser_correction', 'employee', 'TARGET-EMPLOYEE-UUID', 'dba@fluidcontrol.com',
 >            '{"reason": "HR Signed Legal Correction", "old_code": "FC001", "new_code": "FC-NEW-CODE"}');
 >    
 >    COMMIT;

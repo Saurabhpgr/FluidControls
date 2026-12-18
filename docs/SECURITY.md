@@ -1,63 +1,45 @@
-# FluidControl ETMS — Security Architecture & Threat Model
+# FluidControl ETMCS — Security Architecture & Threat Model
 
-This document outlines the security controls, Row Level Security (RLS) policies, injection mitigation measures, and data privacy safeguards implemented in the **FluidControl Employee Training Management System**.
+This document outlines the implemented security controls, Row Level Security (RLS) policies, injection defenses, and operational safeguards in the **Employee Training Management and Compliance System (ETMCS)**.
 
 ---
 
-## 1. Threat Model & Risk Mitigations
+## 1. Threat Model & Implemented Mitigations
 
-| Threat Vector | Risk Level | Mitigation Architecture | Verification Method |
+| Threat Vector | Risk Level | Implemented Mitigation | Source Verification |
 |---|---|---|---|
-| **Unauthorized Data Access / RLS Bypass** | High | PostgreSQL Row Level Security (RLS) enabled on all tables; anon access denied. Auth token required for PostgREST calls. | Automated anon-key query test returning empty rows. |
-| **CSV / Excel Formula Injection (DDE)** | High | User inputs starting with `=`, `+`, `-`, `@`, `\t`, `\r` are sanitized by prepending a single quote `'` in `sanitizeCellValue()`. | Exporting records containing malicious formulas and opening in Excel. |
-| **Stored & Reflected Cross-Site Scripting (XSS)** | Medium | React DOM automatic string escaping; no unsanitized `dangerouslySetInnerHTML`; URL protocol sanitization (`javascript:` URLs blocked). | XSS payload injection in training and employee fields. |
-| **SQL Injection (SQLi)** | High | PostgREST client utilizes parameterized SQL; RPC functions declare fixed `search_path` and validate inputs. | PostgREST endpoint penetration testing with `' OR 1=1 --`. |
-| **Service Role Secret Exposure** | Critical | Service role keys are completely excluded from frontend code and Vite bundle. Only public `VITE_SUPABASE_ANON_KEY` is shipped. | Bundle audit and git repository secret scanning (`gitleaks`). |
-| **Audit Log Tampering** | Medium | `UPDATE` and `DELETE` operations on `audit_logs` are revoked at the database role level. | Database permission verification. |
+| **Unauthorized HR Access / OAuth Bypass** | High | `AuthContext.tsx` enforces `isAuthorizedHREmail()` allow-list (`HR_ALLOWED_EMAILS` + `@fluidcontrols.com` / `@fluidcontrol.com`) on Email/Password and Google OAuth, auto-signing out non-HR sessions. | `src/contexts/AuthContext.tsx` |
+| **Unauthenticated Table Access** | High | PostgreSQL Row Level Security (RLS) is enabled across all 12 tables with policies scoped strictly to `authenticated` (`auth.uid() IS NOT NULL`). `anon` reads return 0 rows and writes fail. | `database_setup.sql` |
+| **CSV / Excel Formula Injection (DDE)** | High | All exported Excel/CSV cells pass through `sanitizeCellValue()`, prefixing values starting with `=`, `+`, `-`, `@`, `\t`, or `\r` with `'`. | `src/lib/excel.ts` |
+| **Stored / Reflected XSS** | Medium | React JSX automatic escaping; no untrusted `dangerouslySetInnerHTML`. Printable HTML reports render controlled metadata/values. | `src/pages/*.tsx` |
+| **Employee Code Tampering** | Medium | `prevent_employee_code_mutation()` trigger blocks `UPDATE` changes to `employees.employee_code`; UI omits `employee_code` on update payloads. | `database_setup.sql`, `src/pages/EmployeesPage.tsx` |
+| **Service Role Secret Exposure** | Critical | Only public `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are used in the frontend. `SUPABASE_SERVICE_ROLE_KEY` is never included in `.env.local` or Vite code. | `src/lib/supabase.ts`, `.env.local` |
+| **RPC Privilege Escalation** | High | All 3 `SECURITY DEFINER` RPCs set `search_path = public`, validate `auth.uid() IS NOT NULL`, and revoke `EXECUTE` from `PUBLIC` and `anon`. | `database_setup.sql` |
+| **Audit Log Tampering** | Medium | `prevent_audit_log_tampering()` trigger (`trg_protect_audit_log`) blocks `UPDATE` and `DELETE` on `audit_log`. *(Note: frontend `src/lib/audit.ts` is currently configured as a no-op.)* | `database_setup.sql`, `src/lib/audit.ts` |
 
 ---
 
-## 2. Row Level Security (RLS) Policy Summary
+## 2. Row Level Security (RLS) Policy Model
 
-```sql
--- Enforce RLS across core tables
-ALTER TABLE trainings ENABLE ROW LEVEL SECURITY;
-ALTER TABLE employees ENABLE ROW LEVEL SECURITY;
-ALTER TABLE departments ENABLE ROW LEVEL SECURITY;
-ALTER TABLE training_schedules ENABLE ROW LEVEL SECURITY;
-ALTER TABLE schedule_employees ENABLE ROW LEVEL SECURITY;
-ALTER TABLE attendance ENABLE ROW LEVEL SECURITY;
-ALTER TABLE employee_training_history ENABLE ROW LEVEL SECURITY;
-ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
-
--- Allow authenticated HR users full CRUD access
-CREATE POLICY "Allow authenticated HR read on trainings"
-  ON trainings FOR SELECT TO authenticated USING (true);
-
-CREATE POLICY "Allow authenticated HR write on trainings"
-  ON trainings FOR ALL TO authenticated USING (true) WITH CHECK (true);
-
--- Block public anon role from reading all sensitive tables
--- (No public policy exists, default deny enforced)
-```
+- RLS is enabled on all 12 tables (`departments`, `trainings`, `employees`, `training_schedules`, `schedule_employees`, `attendance`, `employee_training_history`, `quizzes`, `quiz_results`, `training_materials`, `notifications`, `audit_log`).
+- Operational tables grant `FOR ALL TO authenticated USING (auth.uid() IS NOT NULL) WITH CHECK (auth.uid() IS NOT NULL)`.
+- `audit_log` grants only `SELECT` and `INSERT` policies to `authenticated`, while `trg_protect_audit_log` blocks `UPDATE` and `DELETE` at the trigger level.
+- No `anon` policies exist on application tables.
 
 ---
 
-## 3. Storage Bucket Security
+## 3. Storage Bucket Configuration (`training-materials`)
 
-- **Bucket**: `training-materials`
-- **Visibility**: Private
-- **Access Policy**:
-  - `SELECT`: Only authenticated users can generate signed URLs with a short TTL (15 minutes).
-  - `INSERT`: Restricted to authenticated HR users; maximum file size limited to 50MB.
-  - `DELETE`: Restricted to authenticated HR users; deleting a database material record cascades to remove the object from storage.
+- **Bucket:** `training-materials` (`public = true`, `file_size_limit = 52428800` / 50 MB).
+- **Allowed MIME types:** PDF, DOC/DOCX, PPT/PPTX, MP4, QuickTime, JPEG, PNG.
+- **Policies (`storage.objects`):**
+  - `SELECT`: Public read (`bucket_id = 'training-materials'`) to support direct `getPublicUrl()` study document links.
+  - `INSERT` / `UPDATE` / `DELETE`: Restricted to `authenticated` users only.
 
 ---
 
-## 4. Security Best Practices Checklist for Production
+## 4. Security Notes & Known Limitations
 
-- [x] HTTPS enforced across all client and backend endpoints.
-- [x] Security headers configured (HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`).
-- [x] Strong password policy enforced for HR accounts via Supabase Auth settings.
-- [x] Formula injection sanitization active on all spreadsheet and CSV exports.
-- [x] Camera access explicitly requests user consent with immediate stream cleanup on modal close.
+1. **Single HR Role Scope:** The current application is an HR-admin portal; individual employees do not log in. Any authenticated account matching the HR allow-list shares full HR admin CRUD permissions.
+2. **Audit Logging Stub:** `src/lib/audit.ts` (`logAudit`) is currently disabled (`// No-op`), so database `audit_log` triggers are ready for future re-enablement once `logAudit` inserts into `audit_log`.
+3. **Client Allow-List Defense-in-Depth:** Allow-list validation currently runs in `AuthContext.tsx`; disabling public signups in Supabase Dashboard Auth settings is recommended as an infrastructure companion control.

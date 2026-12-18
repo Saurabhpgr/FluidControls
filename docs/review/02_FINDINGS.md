@@ -1,9 +1,9 @@
-# Trainova ETMS (FluidControl) — Defect & Resolution Findings Log
+# FluidControl ETMS (FluidControl) — Defect & Resolution Findings Log
 
 **Document ID:** `docs/review/02_FINDINGS.md`  
 **Review Execution Date:** October 13, 2026  
 **Auditor:** Multi-Role Production-Readiness Review Board  
-**Target Application:** Trainova Employee Training Management System (Fluid Controls Pvt. Ltd.)  
+**Target Application:** Employee Training Management and Compliance System (ETMCS) (Fluid Controls Pvt. Ltd.)  
 
 ---
 

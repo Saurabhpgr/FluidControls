@@ -21,7 +21,7 @@ const PageLoader = () => (
   <div className="min-h-[50vh] flex items-center justify-center">
     <div className="flex flex-col items-center gap-3">
       <div className="h-8 w-8 rounded-full border-4 border-primary/30 border-t-primary animate-spin" />
-      <span className="text-xs text-muted-foreground font-medium">Loading Trainova ETMS...</span>
+      <span className="text-xs text-muted-foreground font-medium">Loading FluidControl ETMS...</span>
     </div>
   </div>
 )

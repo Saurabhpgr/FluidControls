@@ -1,88 +1,65 @@
-# FluidControl ETMS — Admin Runbook & Operations Manual
+# FluidControl ETMCS — Admin Runbook & Operations Manual
 
-This runbook is intended for DevOps, System Administrators, and Lead Engineers maintaining the **FluidControl Employee Training Management System**.
-
----
-
-## 1. System Architecture Overview
-
-- **Frontend**: React 18 + Vite + TypeScript + Tailwind CSS + shadcn/ui.
-- **Backend**: Supabase (PostgreSQL 15+, Supabase Auth, Storage, Edge Functions, pg_cron).
-- **Client Libraries**: `@supabase/supabase-js`, `jspdf`, `jspdf-autotable`, `xlsx`, `lucide-react`, `date-fns`.
+This runbook is for System Administrators and Developers maintaining the **Employee Training Management and Compliance System (ETMCS)**.
 
 ---
 
-## 2. Environment Variables & Secret Configuration
+## 1. Verified Technology Stack
 
-Create a `.env.local` or set hosting provider environment variables:
+- **Frontend:** React 19.3.0, TypeScript ~6.0.2, Vite 8.3.0, Tailwind CSS 3.4.19, Radix UI primitives, `@tanstack/react-query` 5.104.0, `react-router-dom` 7.18.4, `lucide-react` 1.48.0, `recharts` 3.10.1, `sonner` 2.0.8.
+- **Document & Export Libraries:** `jspdf` 4.2.1, `jspdf-autotable` 5.0.8, `xlsx` 0.18.5.
+- **Backend / BaaS:** Supabase Cloud (`@supabase/supabase-js` 2.117.2) — PostgreSQL, Supabase Auth (Email/Password + Google OAuth), PostgREST API, Row Level Security (RLS), PL/pgSQL RPCs & triggers, and Supabase Storage (`training-materials` bucket).
+
+---
+
+## 2. Environment Variables
+
+Configure `.env.local` for local development or your hosting provider's environment settings (e.g., Netlify/Vercel):
 
 ```env
-# Public Supabase Connection (Safe to ship to browser)
+# Required
 VITE_SUPABASE_URL=https://<your-project-ref>.supabase.co
-VITE_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+VITE_SUPABASE_ANON_KEY=<your-supabase-anon-key>
+
+# Optional: Zero-click background email delivery from /schedules via EmailJS
+# VITE_EMAILJS_SERVICE_ID=
+# VITE_EMAILJS_TEMPLATE_ID=
+# VITE_EMAILJS_PUBLIC_KEY=
 ```
 
-> [!WARNING]
-> NEVER include `SUPABASE_SERVICE_ROLE_KEY` in `VITE_` prefixed environment variables or in any frontend code. The service role key is reserved strictly for backend Edge Functions or administrative scripts.
+> **Security Rule:** Never place `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` with a `VITE_` prefix or in any frontend `src/` file.
 
 ---
 
-## 3. Database Administration & Backup / Restore
+## 3. Database Initialization & Maintenance
 
-### 3.1 Point-in-Time Recovery (PITR) & Backups
-1. Supabase Pro/Enterprise projects have automated daily backups and continuous WAL archiving for Point-In-Time Recovery.
-2. **Manual Snapshot via CLI**:
+### 3.1 Initial Setup / Schema Sync
+Execute [`database_setup.sql`](file:///e:/FluidControls/database_setup.sql) in the **Supabase SQL Editor**. It idempotently creates all 12 tables, constraints, `employee_code_seq`, triggers, RLS policies, 3 RPCs (`mark_attendance_and_update_history`, `refresh_overdue_training_statuses`, `purge_expired_training_deletions`), and the `training-materials` storage bucket without inserting dummy records.
+
+### 3.2 Backups & Point-in-Time Recovery
+1. Supabase Pro projects include automated daily backups and Point-in-Time Recovery (PITR).
+2. Manual export using Supabase CLI / `pg_dump`:
    ```bash
-   # Export schema and data
-   supabase db dump --data-only -f backup_data_$(date +%Y%m%d).sql
-   supabase db dump --schema-only -f backup_schema_$(date +%Y%m%d).sql
-   ```
-3. **Database Restore Drill**:
-   ```bash
-   psql -h db.<your-project-ref>.supabase.co -U postgres -d postgres -f backup_schema_20260928.sql
-   psql -h db.<your-project-ref>.supabase.co -U postgres -d postgres -f backup_data_20260928.sql
+   supabase db dump --schema-only -f backup_schema.sql
+   supabase db dump --data-only -f backup_data.sql
    ```
 
----
-
-## 4. Maintenance & Routine Operations
-
-### 4.1 Resetting the HR Administrator Password
-1. Navigate to the **Supabase Dashboard** > **Authentication** > **Users**.
-2. Locate the HR user account by email.
-3. Click **Send Password Reset Email** or manually generate a recovery link.
-4. Alternatively, use the Supabase CLI or SQL:
-   ```sql
-   UPDATE auth.users 
-   SET encrypted_password = crypt('NewSecurePassword123!', gen_salt('bf'))
-   WHERE email = 'hr@fluidcontrols.com';
-   ```
-
-### 4.2 Handling Email Notification Failures
-1. Check Edge Function logs: **Supabase Dashboard** > **Edge Functions** > `send-training-reminders` > **Logs**.
-2. Verify Resend / SendGrid / SMTP credentials in Edge Function environment variables.
-3. Resend failed notification queue:
-   ```sql
-   UPDATE notifications
-   SET status = 'pending', retry_count = retry_count + 1
-   WHERE status = 'failed' AND created_at >= NOW() - INTERVAL '2 days';
-   ```
-
-### 4.3 Database Optimization & Index Rebuilds
-Run the maintenance query monthly to vacuum and reindex high-velocity tables:
-```sql
-VACUUM ANALYZE employee_training_history;
-VACUUM ANALYZE attendance;
-VACUUM ANALYZE audit_logs;
-REINDEX TABLE employee_training_history;
+### 3.3 Routine Verification Commands
+```bash
+npx tsc -p tsconfig.app.json --noEmit --noUnusedLocals --noUnusedParameters
+npm run build
+npm run check-hardcoding
 ```
 
 ---
 
-## 5. Emergency Incident Response
+## 4. Troubleshooting Guide
 
-| Incident | Root Cause Checklist | Resolution Action |
+| Incident | Root Cause Checklist | Resolution |
 |---|---|---|
-| **App shows blank screen on load** | 1. Check `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`<br>2. Check Supabase project status (paused on free tier)<br>3. Inspect browser console for CORS or network errors | Restore Supabase project if paused, verify domain allowlist in Supabase Auth > URL Configuration. |
-| **Attendance save fails** | 1. Database connection pool exhausted<br>2. Unique constraint violation on `attendance` table | Check Supavisor connection limits. Ensure transaction RPC `mark_attendance_atomic` has execute grants. |
-| **PDF export fails for large dataset** | 1. Memory limit on low-end mobile device with $>10,000$ rows | Use date and department filters to constrain the dataset or export as CSV. |
+| **Login rejected for Google / Email user** | Account email is not in `HR_ALLOWED_EMAILS` or `@fluidcontrols.com` / `@fluidcontrol.com` in `src/contexts/AuthContext.tsx`. | Sign in with an authorized HR email or update the allow-list in `AuthContext.tsx` and rebuild. |
+| **Material file upload fails** | `training-materials` storage bucket or storage policies not applied in Supabase. | Run Section 15 of `database_setup.sql` in Supabase SQL Editor. |
+| **Attendance save logs RPC fallback warning** | `mark_attendance_and_update_history` RPC missing or outdated in live DB. | Re-run Section 14.1 of `database_setup.sql`; `AttendancePage.tsx` automatically falls back to direct client upserts in the meantime. |
+| **7-day training deletion uses local fallback** | `trainings.scheduled_delete_at` column not yet added to live DB. | Run `ALTER TABLE trainings ADD COLUMN IF NOT EXISTS scheduled_delete_at timestamptz;` from `database_setup.sql`. |
+| **Automatic schedule email popup blocked** | Browser blocked `window.open` after async Supabase save. | Click the **Open Gmail / Outlook / Mail App** button in the blue fallback banner or toast on `/schedules`. |
+| **Reports / Dashboard shows empty data** | Expired session, paused Supabase free-tier project, or network error. | Check the inline error banner & click **Retry**, verify `.env.local`, or unpause Supabase project. |

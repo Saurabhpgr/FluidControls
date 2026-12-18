@@ -1,15 +1,15 @@
-# Trainova ETMS (FluidControl) — Load, Capacity & Platform Limits Report
+# FluidControl ETMS (FluidControl) — Load, Capacity & Platform Limits Report
 
 **Document ID:** `docs/review/04_LOAD_AND_LIMITS_REPORT.md`  
 **Review Execution Date:** October 13, 2026  
 **Auditor:** Multi-Role Production-Readiness Review Board (DevOps / SRE & Data Engineer)  
-**Target Application:** Trainova Employee Training Management System (Fluid Controls Pvt. Ltd.)  
+**Target Application:** Employee Training Management and Compliance System (ETMCS) (Fluid Controls Pvt. Ltd.)  
 
 ---
 
 ## 1. Executive Summary & Benchmark Targets
 
-The Trainova ETMS is an enterprise human resources management system engineered to support Fluid Controls' industrial manufacturing workforce (current size: 500+ employees; architectural capacity: 5,000+ employees). 
+The FluidControl ETMS is an enterprise human resources management system engineered to support Fluid Controls' industrial manufacturing workforce (current size: 500+ employees; architectural capacity: 5,000+ employees). 
 
 To ensure stability during heavy operations (such as plant-wide safety training attendance batches and quarterly compliance audits), the application architecture was benchmarked against target operational load profiles.
 
@@ -60,7 +60,7 @@ Understanding the architectural limits of the underlying PaaS infrastructure ens
   - *Mitigation:* The application accesses PostgreSQL through PostgREST REST API endpoints and the Supavisor Transaction Connection Pooler (port `6543`), which safely multiplexes up to **500 pooled client connections** without exhausting PostgreSQL processes.
 - **Query Execution Timeout:**
   - Standard PostgREST statement timeout is configured at **8 seconds**.
-  - All aggregation queries in Trainova use indexed foreign keys and optimized composite views to complete in under 500 ms.
+  - All aggregation queries in FluidControl ETMS use indexed foreign keys and optimized composite views to complete in under 500 ms.
 - **Default PostgREST Row Fetch Limit:**
   - Supabase PostgREST limits single queries to **1,000 rows** by default.
   - *Mitigation:* Heavy reporting screens (`ReportsPage.tsx`) implement keyset range pagination (`.range(from, to)`) to fetch complete 10,000+ employee records in sequential pages for export.

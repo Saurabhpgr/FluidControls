@@ -51,7 +51,6 @@ interface AuthContextType {
   loading: boolean
   authError: string | null
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>
-  signInWithGoogle: () => Promise<{ error: Error | null }>
   signOut: () => Promise<void>
   updateProfile: (data: Partial<UserProfile>) => Promise<{ error: Error | null }>
 }
@@ -63,7 +62,6 @@ const AuthContext = createContext<AuthContextType>({
   loading: true,
   authError: null,
   signIn: async () => ({ error: null }),
-  signInWithGoogle: async () => ({ error: null }),
   signOut: async () => {},
   updateProfile: async () => ({ error: null }),
 })
@@ -178,25 +176,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { error: null }
   }
 
-  const signInWithGoogle = async () => {
-    setAuthError(null)
-    try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: `${window.location.origin}/dashboard`,
-          queryParams: {
-            prompt: 'select_account',
-          },
-        },
-      })
-      return { error: error ? new Error(error.message) : null }
-    } catch (err: unknown) {
-      const error = err instanceof Error ? err : new Error('Google Sign-In failed')
-      return { error }
-    }
-  }
-
   const signOut = async () => {
     setAuthError(null)
     await supabase.auth.signOut()
@@ -231,7 +210,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, session, profile, loading, authError, signIn, signInWithGoogle, signOut, updateProfile }}>
+    <AuthContext.Provider value={{ user, session, profile, loading, authError, signIn, signOut, updateProfile }}>
       {children}
     </AuthContext.Provider>
   )

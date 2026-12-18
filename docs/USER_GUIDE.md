@@ -1,95 +1,62 @@
-# FluidControl ETMS — HR User Guide
+# FluidControl ETMCS — HR User Guide
 
-Welcome to the **FluidControl Employee Training Management System (ETMS)**. This guide provides step-by-step instructions for HR administrators to manage trainings, employees, schedules, attendance, and compliance reports.
+Welcome to the **Employee Training Management and Compliance System (ETMCS / FluidControl ETMS)**. This guide documents the actual workflows available in the application for HR Administrators.
 
 ---
 
 ## 1. Navigating the System
 
-- **Dashboard**: High-level overview of total employees, active trainings, upcoming schedules, overdue sessions, and department compliance charts.
-- **Trainings**: Master catalog of training courses. Add, edit, or deactivate trainings.
-- **Employees**: Directory of company staff categorized by department. Supports single additions and bulk Excel/CSV import.
-- **Schedules**: Schedule training sessions for **All Employees**, a specific **Department**, or **Selected Employees**.
-- **Attendance**: Mark attendance (**Present** / **Absent**) for scheduled sessions, generate printable attendance signature sheets, and finalize records.
-- **Calendar**: Visual calendar view of planned, ongoing, and completed trainings.
-- **Quizzes**: Manage Google Forms assessment links and import test scores.
-- **Materials**: Upload and organize training slides, safety manuals, and video links.
-- **Emails & Alerts**: Monitor automated training reminders, upcoming notifications, and overdue warnings.
-- **Reports & Analytics**: Comprehensive compliance tables with filtering by status, department, and date, plus one-click Excel, CSV, and PDF export.
+The left sidebar contains 9 primary modules (plus Sign Out and Top-Bar Notification Bell / Profile Menu):
+
+- **Dashboard (`/dashboard`)**: Executive KPI cards, overdue alert banner, 6-month completion trend, training participation chart, department compliance chart, and upcoming 7-day sessions.
+- **Trainings (`/trainings`)**: Training Master catalog with Create, Edit, Status/Frequency filtering, Activate/Deactivate, 7-day scheduled deletion (with cancellation/restore), and Excel export.
+- **Schedule / Calendar (`/schedules`)**: Create, edit, and delete training schedules in **List View** or **Month Calendar View**; manage target rosters; auto-notify attendees via email; export Attendance Sheet PDFs or Excel.
+- **Employees & Groups (`/employees`)**: Manage employees (immutable `FCxxx` codes, duplicate prevention/filtering, bulk `.xlsx`/`.csv` import & export) and departments (rename, searchable employee assignment, inter-department move, delete).
+- **Attendance (`/attendance`)**: Mark session attendance (`Present`, `Absent`, `Not Marked`), download printable PDF sign-off sheets or Excel, and re-schedule absent staff.
+- **Quizzes (`/quizzes`)**: Attach, edit, open, and remove external Google Form assessment links per training session.
+- **Materials (`/materials`)**: Upload study files (up to 50 MB) to Supabase Storage or attach external URLs by training program.
+- **Emails & Alerts (`/emails`)**: Select a training session, filter participants, choose from 5 templates, customize/preview emails, open Mass BCC, copy emails, or send individual alerts via Gmail, Outlook Web, or Mail App.
+- **Reports (`/reports`)**: Filter compliance records (`Completed`, `Pending`, `Overdue`, `Rescheduled`), inspect employee training drill-down modals, re-schedule overdue staff, and export Excel, CSV, PDF, or Print reports.
 
 ---
 
 ## 2. Core HR Workflows
 
-### 2.1 Adding a New Training Course
-1. Go to **Trainings** from the left navigation.
-2. Click **Add Training** in the top right.
-3. Enter the **Training Name** (e.g. `Cyber Security & Phishing Awareness`), description, validity/frequency (e.g., Annual, Quarterly, One-time), and passing score.
-4. Click **Save Training**. The new course immediately becomes available for scheduling.
+### 2.1 Managing Trainings (`/trainings`)
+1. Open **Trainings** and click **Add New Training**.
+2. Enter **Training Name** (must be unique), **Description** (optional), and **Frequency** (`One Time`, `Monthly`, `Quarterly`, `Half Yearly`, `Yearly`, `As Required`), then click **Create Training**.
+3. Click the **Edit (Pencil)** icon on a row to modify details, toggle active status, or click **Delete Training**:
+   - Trainings without linked schedules or employee history are deactivated immediately and scheduled for permanent deletion in **7 days**.
+   - Trainings linked to schedules or employee records cannot be hard-deleted; use **Deactivate** instead.
+   - During the 7-day window, click **Cancel Deletion** (restore icon or inside Edit Training) to restore the training to Active.
 
-### 2.2 Scheduling a Training Session
-1. Go to **Schedules** and click **Schedule Training**.
-2. Select the **Training Course**, **Trainer Name**, and **Scheduled Date**.
-3. Choose the target audience:
-   - **All Employees**: Automatically assigns all active employees across the company.
-   - **Department**: Assigns all employees belonging to a specific department (e.g., Production, Quality, Sales).
-   - **Selected Employees**: Allows hand-picking specific individual employees.
-4. Click **Create Schedule**. The session appears immediately in the Schedule list and Calendar.
+### 2.2 Scheduling a Session & Auto-Notifying Staff (`/schedules`)
+1. Open **Schedule / Calendar** and click **Schedule Training**.
+2. Choose the **Training Course**, **Scheduled Date**, **Trainer Name**, **Status**, and **Target Audience** (`All Employees`, `Specific Department`, or `Selected Employees`).
+3. Keep **Automatically Notify Target Audience via Email** enabled (and select `Gmail`, `Outlook Web`, or `Mail App`) if you want an invitation email draft opened immediately for the selected employees upon saving.
+4. Click **Schedule Session**. Enrolled employees are added to `schedule_employees`, `attendance`, and `employee_training_history`, and notifications are recorded.
+5. To delete a scheduled session, click **Edit (Pencil)** on the session and click **Delete Schedule** inside the dialog.
 
-### 2.3 Marking Attendance & Printing Sheets
-1. Go to **Attendance** and click on the scheduled training card or row.
-2. **To Print an Attendance Sheet**: Click the **Download PDF Sheet** button. A professionally formatted PDF will download with employee details and physical signature boxes for the trainer and trainees.
-3. **To Mark Attendance**:
-   - Use the **Present** or **Absent** toggle for each employee.
-   - Or click **Mark All Present** / **Mark All Absent** for fast batch entry.
-4. Click **Save Attendance**. The system updates the employee's history and marks their compliance record as Completed or Pending automatically.
+### 2.3 Managing Employees & Departments (`/employees`)
+1. **Add Employee:** Click **Add Employee**, enter Full Name, unique Email, Department, and Designation (Employee Code `FCxxx` is auto-generated and immutable), and save.
+2. **Bulk Import:** Download the `.xlsx` or `.csv` template from **Template**, populate rows (leave Employee Code blank for auto-generation or enter unique `FCxxx` codes without duplicate emails), then use **Import**.
+3. **Duplicate Handling:** If existing duplicate emails or `(name + department)` rows exist in the database, a banner and **Duplicate** badge appear; click **Filter Duplicates Only** to review and remove redundant entries.
+4. **Departments Tab:** Click the **Edit (Pencil)** icon on a department to rename it, search employees by name/code/email/designation/department to add them to that department, move members to other departments, deactivate/edit members, or delete empty unreferenced departments.
 
-### 2.4 Generating Compliance & Audit Reports
-1. Go to **Reports & Analytics**.
-2. Use the filter controls at the top to filter by:
-   - **Status**: Completed, Pending, or Overdue.
-   - **Training Course**: Select a specific course or view All.
-   - **Department**: Narrow down by team.
-   - **Date Range**: Set Start and End dates.
-3. **Exporting Data**:
-   - Click **Excel** (`.xlsx`) for a formatted spreadsheet with formula injection security.
-   - Click **CSV** for a standard data file.
-   - Click **PDF** for an executive, printable compliance audit report with statistics and summary charts.
-   - Click **Print** (or press Ctrl+P) to print the view directly from your browser.
-4. **Individual Employee Records**:
-   - Click on any employee's name in the table to open their **Training Dossier**.
-   - Click **PDF Record** to download their individual employee training record.
+### 2.4 Marking Attendance & Re-scheduling Absent Staff (`/attendance`)
+1. Select a session in **Attendance** (attendance can only be marked on or after the session's `Scheduled Date`).
+2. Click **Printable PDF** to download a physical sign-off sheet if needed.
+3. Click employee cards to toggle `Present` / `Absent`, or use **Mark All Present** / **Mark All Absent**, then click **Save Attendance**.
+4. If any employees are **Absent**, click **Re-schedule Absent** to enroll them into a new make-up session or an existing planned session for the same training.
+
+### 2.5 Generating Reports & Individual Summaries (`/reports`)
+1. Filter by **Status**, **Training**, **Department**, **Employee**, search box, or date range (`from` / `to`).
+2. Click any employee's name to open their **Training Record** modal, where you can export their Excel, CSV, or PDF summary (`PDF Record`) or re-schedule pending/overdue items.
+3. Use top-right or table-footer **Excel**, **CSV**, **PDF**, or **Print** buttons to generate formatted audit reports.
 
 ---
 
-## 3. Managing Profile & Notifications
+## 3. Profile Menu & Notification Bell
 
-### 3.1 Updating Your Profile & Profile Picture
-1. Click the **Profile Avatar** (top right corner of the header).
-2. Click **Edit Profile & Photo**.
-3. In the dialog:
-   - **Take Photo**: Launches your webcam with a live mirror viewfinder. Click **Snap Photo** to capture.
-   - **Choose from Library**: Select an image file (`.png`, `.jpg`, `.webp`) from your computer.
-   - **Delete Photo**: Removes your photo and resets to your initial letter.
-4. Update your Name or Title and click **Save Changes**.
-
-### 3.2 Notification Center
-1. Click the **Bell Icon** in the top header.
-2. View pending reminders, overdue warnings, and system announcements.
-3. Click **Mark all as read** to acknowledge notifications.
-4. Click **Clear read** to permanently remove cleared alerts from your view.
-
----
-
-## 4. System Settings & Customization
-
-HR Administrators can customize business rules, branding, and email copy without contacting IT:
-1. Navigate to **System Settings** in the left sidebar menu.
-2. Select from the configuration tabs:
-   - **Company & Logo**: Update legal company name, facility address, ISO standards, and contact email.
-   - **Frequencies**: Modify training recurrence labels (e.g. Monthly, Quarterly, Annual).
-   - **Notification Rules**: Adjust reminder lead time (days) and overdue repeat intervals.
-   - **Email Templates**: Edit automated subject lines and body copy using dynamic placeholders (`{{employee_name}}`, `{{training_name}}`, `{{scheduled_date}}`).
-   - **Thresholds & Limits**: Configure default passing score %, maximum material upload size, and audit retention windows.
-3. Click **Save Changes** on any tab to immediately apply changes across the entire platform.
-
+- **Notification Bell (Top Right):** Displays computed alerts for overdue training records, upcoming sessions (next 14 days), unmarked past attendance, and attached quizzes, with per-session **Mark all read** and **Clear read** (`localStorage` persisted).
+- **Profile Avatar (Top Right):** Edit HR profile details (`Full Name`, `Title`, `Department`, `Phone`), upload or capture a profile photo via live webcam (`MediaDevices`), change your Supabase Auth password, or sign out.

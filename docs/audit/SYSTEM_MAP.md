@@ -99,13 +99,6 @@ erDiagram
     
     quizzes ||--o{ quiz_results : "evaluated_in"
 
-    system_settings {
-        text key PK
-        jsonb value
-        text description
-        timestamptz updated_at
-    }
-
     audit_log {
         uuid id PK
         text action
@@ -131,6 +124,5 @@ erDiagram
 | `/attendance` | `AttendancePage` | `training_schedules`, `schedule_employees`, `attendance`, `employees` | RPC `mark_attendance_and_update_history`, `attendance`, `employee_training_history`, `audit_log` | Atomic Roster Grading & PDF Export |
 | `/quizzes` | `QuizzesPage` | `training_schedules`, `quizzes` | `quizzes`, `audit_log` | Assessment Link Management |
 | `/materials` | `MaterialsPage` | `trainings`, `training_materials` | `storage.objects`, `training_materials`, `audit_log` | Document & Video SOP Library |
-| `/emails` | `NotificationsPage` | `notifications`, `training_schedules`, `employees` | `notifications`, `audit_log` | Alert Queue & Email Dispatch |
+| `/emails` | `NotificationsPage` | `notifications`, `training_schedules`, `employees`, `quizzes`, `quiz_results`, `training_materials` | `notifications` | Alert Queue & Email Dispatch |
 | `/reports` | `ReportsPage` | `employee_training_history`, `trainings`, `departments`, `employees`, `training_schedules` | RPC `refresh_overdue_training_statuses` | Full Compliance Audit, Vector Print & Exports |
-| `/settings` | `SettingsPage` | `system_settings` | `system_settings`, `audit_log` | Zero-Hardcoding Control Panel |

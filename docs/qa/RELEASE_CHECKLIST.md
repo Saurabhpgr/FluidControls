@@ -14,7 +14,7 @@
   - *Evidence*: `npm run build` (`tsc && vite build`) executes cleanly with zero TypeScript or JSX errors.
 
 - [x] **3. Anon-Key and Database Security**
-  - *Evidence*: All PostgreSQL tables (`employees`, `trainings`, `training_schedules`, `attendance`, `audit_logs`) have Row Level Security enabled. Unauthenticated anon queries receive 0 rows / access denied.
+  - *Evidence*: All 12 PostgreSQL tables (`employees`, `trainings`, `training_schedules`, `attendance`, `audit_log`, etc.) have Row Level Security enabled. Unauthenticated anon queries receive 0 rows / access denied.
 
 - [x] **4. Injection Defenses (XSS, SQLi, Formula Injection)**
   - *Evidence*: 

@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react'
 import { 
   Bell, Calendar, AlertTriangle, CheckCircle2, Info, CheckCheck, 
-  RefreshCw, ClipboardCheck, FileQuestion, Mail, ChevronRight,
-  Filter, Sparkles, Trash2, ExternalLink, X
+  RefreshCw, ClipboardCheck, FileQuestion, ChevronRight,
+  Trash2, ExternalLink, X
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'

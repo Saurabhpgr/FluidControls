@@ -6,8 +6,54 @@ export interface ExportColumn {
   formatter?: (value: unknown) => string
 }
 
+const DEFAULT_DEPARTMENTS = ['Information Technology', 'Operations', 'Finance']
+const TEMPLATE_HEADERS = ['Employee Code', 'Name', 'Email', 'Department', 'Designation', 'Status']
+
+function buildSampleEmployeeRows(existingDepartments: string[]) {
+  const depts = existingDepartments.length > 0 ? existingDepartments : DEFAULT_DEPARTMENTS
+  return [
+    {
+      'Employee Code': 'FC101',
+      Name: 'Vikram Malhotra',
+      Email: 'vikram.malhotra@fluidcontrol.com',
+      Department: depts[0] || DEFAULT_DEPARTMENTS[0],
+      Designation: 'Senior System Engineer',
+      Status: 'Active',
+    },
+    {
+      'Employee Code': 'FC102',
+      Name: 'Meera Sen',
+      Email: 'meera.sen@fluidcontrol.com',
+      Department: depts[1] || DEFAULT_DEPARTMENTS[1],
+      Designation: 'Quality Inspector',
+      Status: 'Active',
+    },
+    {
+      'Employee Code': 'FC103',
+      Name: 'Rohan Deshmukh',
+      Email: 'rohan.deshmukh@fluidcontrol.com',
+      Department: depts[2] || DEFAULT_DEPARTMENTS[2],
+      Designation: 'Financial Analyst',
+      Status: 'Active',
+    },
+  ]
+}
+
+function triggerCsvDownload(csvBody: string, filename: string) {
+  const csvContent = '\uFEFF' + csvBody
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.setAttribute('href', url)
+  link.setAttribute('download', `${filename}.csv`)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
 /**
- * Sanitizes cell values to prevent CSV / Excel Formula Injection (DDE attack vectors)
+ * Sanitizes cell values to prevent CSV / Excel Formula Injection (DDE attack vectors).
  * Cells starting with '=', '+', '-', '@', '\t', '\r' are prefixed with an apostrophe.
  */
 export function sanitizeCellValue(val: unknown): unknown {
@@ -48,16 +94,8 @@ export function exportToExcel<T extends Record<string, unknown>>(
   XLSX.writeFile(wb, `${filename}.xlsx`)
 }
 
-export function exportRawToExcel(data: unknown[][], headers: string[], filename: string) {
-  const sanitizedData = data.map(row => row.map(sanitizeCellValue))
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...sanitizedData])
-  const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, 'Report')
-  XLSX.writeFile(wb, `${filename}.xlsx`)
-}
-
 /**
- * Exports data as CSV with UTF-8 BOM for Microsoft Excel / Google Sheets compatibility
+ * Exports data as CSV with UTF-8 BOM for Microsoft Excel / Google Sheets compatibility.
  */
 export function exportToCsv<T extends Record<string, unknown>>(
   data: T[],
@@ -75,63 +113,24 @@ export function exportToCsv<T extends Record<string, unknown>>(
       .join(',')
   )
 
-  const csvContent = '\uFEFF' + [headers, ...rows].join('\r\n')
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.setAttribute('href', url)
-  link.setAttribute('download', `${filename}.csv`)
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  triggerCsvDownload([headers, ...rows].join('\r\n'), filename)
 }
 
 /**
  * Generates and downloads an Excel template (.xlsx) for importing employees.
- * Includes an Employees sheet and an Instructions / Department reference sheet.
  */
-export function downloadEmployeeTemplate(existingDepartments: string[] = ['Information Technology', 'Operations', 'Finance']) {
-  const sampleData = [
-    {
-      'Employee Code': 'FC101',
-      'Name': 'Vikram Malhotra',
-      'Email': 'vikram.malhotra@fluidcontrol.com',
-      'Department': existingDepartments[0] || 'Information Technology',
-      'Designation': 'Senior System Engineer',
-      'Status': 'Active',
-    },
-    {
-      'Employee Code': 'FC102',
-      'Name': 'Meera Sen',
-      'Email': 'meera.sen@fluidcontrol.com',
-      'Department': existingDepartments[1] || 'Operations',
-      'Designation': 'Quality Inspector',
-      'Status': 'Active',
-    },
-    {
-      'Employee Code': 'FC103',
-      'Name': 'Rohan Deshmukh',
-      'Email': 'rohan.deshmukh@fluidcontrol.com',
-      'Department': existingDepartments[2] || 'Finance',
-      'Designation': 'Financial Analyst',
-      'Status': 'Active',
-    },
-  ]
-
+export function downloadEmployeeTemplate(existingDepartments: string[] = DEFAULT_DEPARTMENTS) {
+  const sampleData = buildSampleEmployeeRows(existingDepartments)
   const ws = XLSX.utils.json_to_sheet(sampleData)
-  
-  // Set column widths
   ws['!cols'] = [
-    { wch: 18 }, // Employee Code
-    { wch: 24 }, // Name
-    { wch: 36 }, // Email
-    { wch: 28 }, // Department
-    { wch: 28 }, // Designation
-    { wch: 14 }, // Status
+    { wch: 18 },
+    { wch: 24 },
+    { wch: 36 },
+    { wch: 28 },
+    { wch: 28 },
+    { wch: 14 },
   ]
 
-  // Instructions Sheet
   const instructionsData = [
     ['FluidControl ETMS — Employee Import Guide'],
     [''],
@@ -139,7 +138,7 @@ export function downloadEmployeeTemplate(existingDepartments: string[] = ['Infor
     ['Employee Code', 'YES', 'Unique ID for the employee. Duplicate codes in DB will be updated.', 'FC101'],
     ['Name', 'YES', 'Full name of the employee.', 'Vikram Malhotra'],
     ['Email', 'YES', 'Valid corporate or personal email address.', 'vikram@fluidcontrol.com'],
-    ['Department', 'YES', 'Department name. New departments will be created automatically.', existingDepartments[0] || 'Information Technology'],
+    ['Department', 'YES', 'Department name. New departments will be created automatically.', existingDepartments[0] || DEFAULT_DEPARTMENTS[0]],
     ['Designation', 'YES', 'Job title or role of the employee.', 'Senior Engineer'],
     ['Status', 'NO', 'Active or Inactive (defaults to Active if blank).', 'Active'],
     [''],
@@ -158,24 +157,11 @@ export function downloadEmployeeTemplate(existingDepartments: string[] = ['Infor
 /**
  * Generates and downloads a CSV template for importing employees.
  */
-export function downloadEmployeeCsvTemplate(existingDepartments: string[] = ['Information Technology', 'Operations', 'Finance']) {
-  const headers = ['Employee Code', 'Name', 'Email', 'Department', 'Designation', 'Status']
-  const rows = [
-    ['FC101', 'Vikram Malhotra', 'vikram.malhotra@fluidcontrol.com', existingDepartments[0] || 'Information Technology', 'Senior System Engineer', 'Active'],
-    ['FC102', 'Meera Sen', 'meera.sen@fluidcontrol.com', existingDepartments[1] || 'Operations', 'Quality Inspector', 'Active'],
-    ['FC103', 'Rohan Deshmukh', 'rohan.deshmukh@fluidcontrol.com', existingDepartments[2] || 'Finance', 'Financial Analyst', 'Active'],
-  ]
-
-  const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.map(c => `"${c}"`).join(','))].join('\r\n')
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.setAttribute('href', url)
-  link.setAttribute('download', 'FluidControl_Employee_Import_Template.csv')
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+export function downloadEmployeeCsvTemplate(existingDepartments: string[] = DEFAULT_DEPARTMENTS) {
+  const sampleRows = buildSampleEmployeeRows(existingDepartments).map(row =>
+    TEMPLATE_HEADERS.map(h => `"${row[h as keyof typeof row]}"`).join(',')
+  )
+  triggerCsvDownload([TEMPLATE_HEADERS.join(','), ...sampleRows].join('\r\n'), 'FluidControl_Employee_Import_Template')
 }
 
 /**
@@ -191,8 +177,7 @@ export function parseExcelFile(file: File): Promise<Record<string, unknown>[]> {
         const firstSheetName = workbook.SheetNames[0]
         const worksheet = workbook.Sheets[firstSheetName]
         const rawJson = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, { defval: '', raw: false })
-        
-        // Normalize keys and filter out empty rows
+
         const cleaned = rawJson
           .map(row => {
             const normalizedRow: Record<string, unknown> = {}
@@ -201,10 +186,7 @@ export function parseExcelFile(file: File): Promise<Record<string, unknown>[]> {
             }
             return normalizedRow
           })
-          .filter(row => {
-            // Must have at least one non-empty value
-            return Object.values(row).some(v => v !== '' && v !== null && v !== undefined)
-          })
+          .filter(row => Object.values(row).some(v => v !== '' && v !== null && v !== undefined))
 
         resolve(cleaned)
       } catch (err) {

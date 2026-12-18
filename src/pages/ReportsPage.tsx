@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { Download, Search, Filter, User, TrendingUp, AlertTriangle, CheckCircle, FileSpreadsheet, FileText, Printer, CalendarPlus } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { exportToExcel, exportToCsv } from '@/lib/excel'
@@ -18,16 +18,16 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { formatDate, getStatusColor } from '@/lib/utils'
+import { extractErrorMessage, formatDate, getStatusColor, isHistoryOverdue, toLocalDateString } from '@/lib/utils'
+import { toast } from 'sonner'
 import type { Training, Department, Employee, EmployeeTrainingHistory } from '@/types'
 
 type HistoryWithRelations = EmployeeTrainingHistory & {
   employees: Employee & { departments: Department }
   trainings: Training
-  training_schedules: { scheduled_date: string; trainer_name: string }
+  training_schedules: { scheduled_date: string; trainer_name: string; status?: string } | null
 }
 
 export default function ReportsPage() {
@@ -36,6 +36,7 @@ export default function ReportsPage() {
   const [departments, setDepartments] = useState<Department[]>([])
   const [employees, setEmployees] = useState<Employee[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   // Filters
   const [statusFilter, setStatusFilter] = useState('all')
@@ -66,40 +67,79 @@ export default function ReportsPage() {
 
   const loadAll = async () => {
     setLoading(true)
+    setLoadError(null)
     try {
-      await supabase.rpc('refresh_overdue_training_statuses')
-    } catch {
-      // ignore if RPC not yet created in Supabase
+      const { error: rpcErr } = await supabase.rpc('refresh_overdue_training_statuses')
+      if (rpcErr) {
+        console.warn('Overdue status refresh skipped:', rpcErr.message)
+      }
+
+      const [histRes, trRes, deptRes, empRes] = await Promise.all([
+        supabase
+          .from('employee_training_history')
+          .select('*, employees(*, departments(*)), trainings(*), training_schedules(scheduled_date, trainer_name, status)'),
+        supabase.from('trainings').select('*').order('name'),
+        supabase.from('departments').select('*').order('name'),
+        supabase.from('employees').select('*, departments(name)').order('name'),
+      ])
+
+      const firstError = histRes.error || trRes.error || deptRes.error || empRes.error
+      if (firstError) throw firstError
+
+      const validHistory = ((histRes.data || []) as unknown as HistoryWithRelations[])
+        .filter(h => h.training_schedules?.status !== 'cancelled')
+        .sort((a, b) => {
+          const dateA = a.training_schedules?.scheduled_date || a.due_date || ''
+          const dateB = b.training_schedules?.scheduled_date || b.due_date || ''
+          return dateB.localeCompare(dateA)
+        })
+
+      setHistory(validHistory)
+      setTrainings(trRes.data || [])
+      setDepartments(deptRes.data || [])
+      setEmployees((empRes.data || []) as unknown as Employee[])
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Failed to load compliance report data from Supabase')
+      setLoadError(msg)
+      toast.error(msg)
+    } finally {
+      setLoading(false)
     }
-    const [{ data: h }, { data: t }, { data: d }, { data: e }] = await Promise.all([
-      supabase.from('employee_training_history')
-        .select('*, employees(*, departments(*)), trainings(*), training_schedules(scheduled_date, trainer_name)')
-        .order('due_date', { ascending: false }),
-      supabase.from('trainings').select('*').eq('is_active', true).order('name'),
-      supabase.from('departments').select('*').order('name'),
-      supabase.from('employees').select('*, departments(name)').eq('is_active', true).order('name'),
-    ])
-    setHistory((h || []) as unknown as HistoryWithRelations[])
-    setTrainings(t || [])
-    setDepartments(d || [])
-    setEmployees((e || []) as unknown as Employee[])
-    setLoading(false)
   }
 
   const openEmpDrilldown = async (emp: Employee) => {
+    if (!emp?.id) return
     setSelectedEmployee(emp)
-    const { data } = await supabase.from('employee_training_history')
-      .select('*, employees(*, departments(*)), trainings(*), training_schedules(scheduled_date, trainer_name)')
-      .eq('employee_id', emp.id)
-      .order('training_schedules(scheduled_date)', { ascending: false })
-    setEmpHistory((data || []) as unknown as HistoryWithRelations[])
     setEmpDialog(true)
+    try {
+      const { data, error } = await supabase
+        .from('employee_training_history')
+        .select('*, employees(*, departments(*)), trainings(*), training_schedules(scheduled_date, trainer_name, status)')
+        .eq('employee_id', emp.id)
+
+      if (error) throw error
+
+      const sorted = ((data || []) as unknown as HistoryWithRelations[])
+        .filter(h => h.training_schedules?.status !== 'cancelled')
+        .sort((a, b) => {
+          const dateA = a.training_schedules?.scheduled_date || a.due_date || ''
+          const dateB = b.training_schedules?.scheduled_date || b.due_date || ''
+          return dateB.localeCompare(dateA)
+        })
+
+      setEmpHistory(sorted)
+    } catch (err) {
+      setEmpHistory([])
+      toast.error(extractErrorMessage(err, `Failed to load training records for ${emp.name}`))
+    }
   }
 
-  const todayStr = new Date().toISOString().split('T')[0]
+  const todayStr = toLocalDateString()
+  const getEffectiveStatus = (h: HistoryWithRelations) =>
+    isHistoryOverdue(h.status, h.due_date, todayStr) ? 'overdue' : h.status
 
   const filtered = history.filter(h => {
-    const isOverdue = h.status === 'overdue' || (h.status === 'pending' && Boolean(h.due_date) && (h.due_date as string) < todayStr)
+    const isOverdue = isHistoryOverdue(h.status, h.due_date, todayStr)
     const isPending = h.status === 'pending' && (!h.due_date || h.due_date >= todayStr)
     const isCompleted = h.status === 'completed'
 
@@ -123,10 +163,17 @@ export default function ReportsPage() {
       h.trainings?.name?.toLowerCase().includes(searchLower) ||
       h.training_schedules?.trainer_name?.toLowerCase().includes(searchLower)
 
-    const matchDateFrom = !dateFrom || (h.training_schedules?.scheduled_date >= dateFrom)
-    const matchDateTo = !dateTo || (h.training_schedules?.scheduled_date <= dateTo)
+    const schedDate = h.training_schedules?.scheduled_date || ''
+    const matchDateFrom = !dateFrom || (Boolean(schedDate) && schedDate >= dateFrom)
+    const matchDateTo = !dateTo || (Boolean(schedDate) && schedDate <= dateTo)
     return matchStatus && matchTraining && matchDept && matchEmp && matchSearch && matchDateFrom && matchDateTo
   })
+
+  const buildExportRows = (data: HistoryWithRelations[]) =>
+    data.map(h => ({
+      ...h,
+      effective_status: getEffectiveStatus(h),
+    }))
 
   const exportColumns = [
     { key: 'employees', label: 'Employee Name', formatter: (v: unknown) => (v as Employee)?.name || '' },
@@ -134,24 +181,24 @@ export default function ReportsPage() {
     { key: 'employees', label: 'Department', formatter: (v: unknown) => (v as Employee & { departments: Department })?.departments?.name || '' },
     { key: 'trainings', label: 'Training Program', formatter: (v: unknown) => (v as Training)?.name || '' },
     { key: 'training_schedules', label: 'Scheduled Date', formatter: (v: unknown) => formatDate((v as { scheduled_date: string })?.scheduled_date) },
-    { key: 'status', label: 'Status', formatter: (v: unknown) => String(v || '').toUpperCase() },
+    { key: 'effective_status', label: 'Status', formatter: (v: unknown) => String(v || '').toUpperCase() },
     { key: 'completed_on', label: 'Completed On', formatter: (v: unknown) => formatDate(v as string) },
     { key: 'due_date', label: 'Due Date', formatter: (v: unknown) => formatDate(v as string) },
   ]
 
   const handleExportExcel = (data: HistoryWithRelations[], filename: string) => {
-    exportToExcel(data as unknown as Record<string, unknown>[], exportColumns, filename)
+    exportToExcel(buildExportRows(data) as unknown as Record<string, unknown>[], exportColumns, filename)
   }
 
   const handleExportCsv = (data: HistoryWithRelations[], filename: string) => {
-    exportToCsv(data as unknown as Record<string, unknown>[], exportColumns, filename)
+    exportToCsv(buildExportRows(data) as unknown as Record<string, unknown>[], exportColumns, filename)
   }
 
   const handleExportPdf = (data: HistoryWithRelations[]) => {
     const counts = {
       completed: data.filter(h => h.status === 'completed').length,
       pending: data.filter(h => h.status === 'pending' && (!h.due_date || h.due_date >= todayStr)).length,
-      overdue: data.filter(h => h.status === 'overdue' || (h.status === 'pending' && h.due_date && h.due_date < todayStr)).length,
+      overdue: data.filter(h => isHistoryOverdue(h.status, h.due_date, todayStr)).length,
     }
 
     exportComplianceReportPdf({
@@ -161,7 +208,7 @@ export default function ReportsPage() {
         department: h.employees?.departments?.name || 'N/A',
         trainingName: h.trainings?.name || 'N/A',
         scheduledDate: h.training_schedules?.scheduled_date || '',
-        status: h.status,
+        status: getEffectiveStatus(h),
         completedOn: h.completed_on ?? undefined,
         dueDate: h.due_date ?? undefined,
       })),
@@ -172,7 +219,7 @@ export default function ReportsPage() {
 
   const completedCount = filtered.filter(h => h.status === 'completed').length
   const pendingCount = filtered.filter(h => h.status === 'pending' && (!h.due_date || h.due_date >= todayStr)).length
-  const overdueRows = filtered.filter(h => h.status === 'overdue' || (h.status === 'pending' && h.due_date && h.due_date < todayStr))
+  const overdueRows = filtered.filter(h => isHistoryOverdue(h.status, h.due_date, todayStr))
   const overdueCount = overdueRows.length
 
   const overdueGroups = Object.values(
@@ -245,7 +292,9 @@ export default function ReportsPage() {
 
     const rowsHtml = filtered
       .map(
-        (h, idx) => `
+        (h, idx) => {
+          const effStatus = getEffectiveStatus(h)
+          return `
         <tr style="border-bottom: 1px solid #e2e8f0; ${idx % 2 === 1 ? 'background-color: #f8fafc;' : ''}">
           <td style="padding: 6px 8px; font-weight: 500; font-family: monospace; font-size: 11px;">${h.employees?.employee_code || '—'}</td>
           <td style="padding: 6px 8px; font-weight: 600; color: #0f172a;">${h.employees?.name || '—'}</td>
@@ -254,21 +303,22 @@ export default function ReportsPage() {
           <td style="padding: 6px 8px; white-space: nowrap;">${formatDate(h.training_schedules?.scheduled_date)}</td>
           <td style="padding: 6px 8px; text-align: center;">
             <span style="display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-weight: 700; text-transform: uppercase; ${
-              h.status === 'completed'
+              effStatus === 'completed'
                 ? 'background-color: #d1fae5; color: #065f46; border: 1px solid #a7f3d0;'
-                : h.status === 'rescheduled'
+                : effStatus === 'rescheduled'
                 ? 'background-color: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd;'
-                : h.status === 'overdue' || (h.status === 'pending' && h.due_date && h.due_date < todayStr)
+                : effStatus === 'overdue'
                 ? 'background-color: #fee2e2; color: #991b1b; border: 1px solid #fecaca;'
                 : 'background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a;'
             }">
-              ${h.status}
+              ${effStatus}
             </span>
           </td>
           <td style="padding: 6px 8px; color: #64748b; white-space: nowrap;">${formatDate(h.completed_on)}</td>
           <td style="padding: 6px 8px; color: #64748b; white-space: nowrap;">${formatDate(h.due_date)}</td>
         </tr>
       `
+        }
       )
       .join('')
 
@@ -407,20 +457,32 @@ export default function ReportsPage() {
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          <Button variant="outline" size="sm" onClick={() => handleExportExcel(filtered, 'FluidControl_Compliance_Report')}>
+          <Button variant="outline" size="sm" disabled={loading || filtered.length === 0} onClick={() => handleExportExcel(filtered, 'FluidControl_Compliance_Report')}>
             <FileSpreadsheet className="h-4 w-4 text-emerald-600 mr-1.5" /> Excel
           </Button>
-          <Button variant="outline" size="sm" onClick={() => handleExportCsv(filtered, 'FluidControl_Compliance_Report')}>
+          <Button variant="outline" size="sm" disabled={loading || filtered.length === 0} onClick={() => handleExportCsv(filtered, 'FluidControl_Compliance_Report')}>
             <Download className="h-4 w-4 text-blue-600 mr-1.5" /> CSV
           </Button>
-          <Button variant="outline" size="sm" onClick={() => handleExportPdf(filtered)}>
+          <Button variant="outline" size="sm" disabled={loading || filtered.length === 0} onClick={() => handleExportPdf(filtered)}>
             <FileText className="h-4 w-4 text-rose-600 mr-1.5" /> PDF
           </Button>
-          <Button variant="outline" size="sm" onClick={handlePrint}>
+          <Button variant="outline" size="sm" disabled={loading || filtered.length === 0} onClick={handlePrint}>
             <Printer className="h-4 w-4 text-slate-700 mr-1.5" /> Print
           </Button>
         </div>
       </div>
+
+      {loadError && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadAll}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {/* Summary stats */}
       <div className="grid grid-cols-3 gap-2 sm:gap-4">
@@ -464,7 +526,7 @@ export default function ReportsPage() {
                 <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Trainings</SelectItem>
-                  {trainings.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}
+                  {trainings.map(t => <SelectItem key={t.id} value={t.id}>{t.name}{!t.is_active ? ' [Inactive]' : ''}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
@@ -486,7 +548,7 @@ export default function ReportsPage() {
                   <SelectItem value="all">All Employees</SelectItem>
                   {employees.map(e => (
                     <SelectItem key={e.id} value={e.id}>
-                      {e.name} ({e.employee_code})
+                      {e.name} ({e.employee_code}){!e.is_active ? ' [Inactive]' : ''}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -632,7 +694,7 @@ export default function ReportsPage() {
                   history: empHistory.map(h => ({
                     trainingName: h.trainings?.name || '',
                     date: h.training_schedules?.scheduled_date || '',
-                    status: h.status,
+                    status: getEffectiveStatus(h),
                     completedOn: h.completed_on ?? undefined,
                   })),
                 })

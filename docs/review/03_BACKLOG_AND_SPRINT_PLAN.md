@@ -1,15 +1,15 @@
-# Trainova ETMS (FluidControl) — Backlog & Sprint Plan
+# FluidControl ETMS (FluidControl) — Backlog & Sprint Plan
 
 **Document ID:** `docs/review/03_BACKLOG_AND_SPRINT_PLAN.md`  
 **Review Execution Date:** October 13, 2026  
 **Auditor:** Multi-Role Production-Readiness Review Board (Scrum Master / Delivery Lead)  
-**Target Application:** Trainova Employee Training Management System (Fluid Controls Pvt. Ltd.)  
+**Target Application:** Employee Training Management and Compliance System (ETMCS) (Fluid Controls Pvt. Ltd.)  
 
 ---
 
 ## 1. Executive Summary & Delivery Scope
 
-With all P0 and P1 blocking defects resolved and verified in Phase 3, the Trainova ETMS codebase satisfies all criteria for initial HR production deployment. The remaining feature requests and non-blocking architectural enhancements are organized into a phased 3-sprint release schedule.
+With all P0 and P1 blocking defects resolved and verified in Phase 3, the FluidControl ETMS codebase satisfies all criteria for initial HR production deployment. The remaining feature requests and non-blocking architectural enhancements are organized into a phased 3-sprint release schedule.
 
 ---
 

@@ -1,9 +1,9 @@
-# Trainova ETMS (FluidControl) — Role-by-Role Production-Readiness Review
+# FluidControl ETMS (FluidControl) — Role-by-Role Production-Readiness Review
 
 **Document ID:** `docs/review/01_ROLE_REVIEWS.md`  
 **Review Execution Date:** October 13, 2026  
 **Auditor:** Multi-Role Production-Readiness Review Board (Lead Principal Engineer)  
-**Target Application:** Trainova Employee Training Management System (Fluid Controls Pvt. Ltd.)  
+**Target Application:** Employee Training Management and Compliance System (ETMCS) (Fluid Controls Pvt. Ltd.)  
 
 ---
 
@@ -88,7 +88,7 @@ A comprehensive codebase grep for `TODO`, `FIXME`, `coming soon`, `placeholder`,
 - **Bundle Optimization:** Implemented dynamic route-level code splitting (`React.lazy` + `Suspense`) and vendor chunk segregation in `vite.config.ts`, reducing initial bundle size by 94% (down to 133 kB).
 
 ### 3.3 Branding & Naming Standards
-Verified that corporate identity consistently reflects **Fluid Controls Pvt. Ltd.** with the official corporate crest (`/Fluid-Controls-Logo.png`) and application brand **Trainova ETMS**.
+Verified that corporate identity consistently reflects **Fluid Controls Pvt. Ltd.** with the official corporate crest (`/Fluid-Controls-Logo.png`) and application brand **FluidControl ETMS**.
 
 **Architect Verdict:** **PRODUCTION-GRADE, MODULAR, AND HIGHLY MAINTAINABLE CODEBASE.**
 

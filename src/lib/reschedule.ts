@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase'
 import { logAudit } from '@/lib/audit'
+import { computeDueDate } from '@/lib/utils'
 
 export interface RescheduleEmployeeTarget {
   employeeId: string
@@ -28,12 +29,6 @@ export interface RescheduleResult {
   enrolledCount: number
   clearedOverdueCount: number
   usedPendingFallback: boolean
-}
-
-function addSevenDays(dateStr: string): string {
-  const d = new Date(dateStr)
-  d.setDate(d.getDate() + 7)
-  return d.toISOString().split('T')[0]
 }
 
 /**
@@ -113,7 +108,7 @@ export async function rescheduleAbsentEmployees(params: RescheduleParams): Promi
     targetDate = existing.scheduled_date
   }
 
-  const newDueDate = addSevenDays(targetDate)
+  const newDueDate = computeDueDate(targetDate)
 
   // 1. Upsert into schedule_employees without duplicating existing assignments
   const seRows = employeeIds.map(empId => ({

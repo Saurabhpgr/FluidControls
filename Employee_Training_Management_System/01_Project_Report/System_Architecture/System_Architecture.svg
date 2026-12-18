@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="820" viewBox="0 0 1400 820" font-family="Segoe UI, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+  </defs>
+  <rect width="1400" height="820" fill="#F8FAFC"/>
+  <rect x="0" y="0" width="1400" height="68" fill="#0F172A"/>
+  <text x="40" y="42" font-size="22" font-weight="700" fill="#FFFFFF">System Architecture — FluidControl Employee Training Management &amp; Compliance System (ETMCS)</text>
+  <text x="1360" y="42" font-size="13" fill="#94A3B8" text-anchor="end">Two-Tier Serverless Architecture (React 19.3 + Supabase BaaS)</text>
+
+  <!-- Client Tier -->
+  <rect x="35" y="95" width="460" height="690" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+  <rect x="35" y="95" width="460" height="44" rx="14" fill="#1E3A8A"/>
+  <text x="265" y="123" font-size="16" font-weight="700" fill="#FFFFFF" text-anchor="middle">TIER 1: CLIENT SPA (React 19.3 + TypeScript + Vite 8.3)</text>
+
+  <rect x="60" y="160" width="410" height="90" rx="8" fill="#EFF6FF" stroke="#93C5FD"/>
+  <text x="80" y="185" font-size="14" font-weight="700" fill="#1E40AF">Auth Gatekeeper &amp; Context</text>
+  <text x="80" y="206" font-size="12" fill="#334155">AuthContext.tsx • isAuthorizedHREmail() Allow-list Gate</text>
+  <text x="80" y="226" font-size="12" fill="#334155">ProtectedRoute • UserProfileMenu (Webcam + Password)</text>
+
+  <rect x="60" y="270" width="410" height="235" rx="8" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <text x="80" y="295" font-size="14" font-weight="700" fill="#0F172A">9 Lazy-Loaded Functional Modules</text>
+  <text x="80" y="320" font-size="12.5" fill="#1E293B">• /dashboard — Executive KPIs &amp; Recharts Analytics</text>
+  <text x="80" y="343" font-size="12.5" fill="#1E293B">• /trainings — Course Catalog + 7-Day Delayed Deletion</text>
+  <text x="80" y="366" font-size="12.5" fill="#1E293B">• /schedules — List + Month Calendar &amp; Cohort Sync</text>
+  <text x="80" y="389" font-size="12.5" fill="#1E293B">• /employees — Workforce (FCxxx) &amp; Manage Dept Modal</text>
+  <text x="80" y="412" font-size="12.5" fill="#1E293B">• /attendance — Atomic Marking &amp; Sign-off Sheets</text>
+  <text x="80" y="435" font-size="12.5" fill="#1E293B">• /quizzes &amp; /materials — Google Forms + SOP Vault</text>
+  <text x="80" y="458" font-size="12.5" fill="#1E293B">• /emails — Templates, Mass BCC &amp; NotificationCenter</text>
+  <text x="80" y="481" font-size="12.5" fill="#1E293B">• /reports — Compliance Matrix, Reschedule &amp; Drill-Down</text>
+
+  <rect x="60" y="525" width="410" height="125" rx="8" fill="#ECFDF5" stroke="#6EE7B7"/>
+  <text x="80" y="550" font-size="14" font-weight="700" fill="#065F46">Client Utilities &amp; Document Engines</text>
+  <text x="80" y="573" font-size="12" fill="#334155">• src/lib/pdf.ts — jsPDF + AutoTable Vector PDF</text>
+  <text x="80" y="594" font-size="12" fill="#334155">• src/lib/excel.ts — SheetJS (.xlsx) + DDE Sanitization</text>
+  <text x="80" y="615" font-size="12" fill="#334155">• src/lib/reschedule.ts — Overdue Clear &amp; Re-assignment</text>
+  <text x="80" y="636" font-size="12" fill="#334155">• src/lib/mail.ts — EmailJS / Gmail / Outlook / mailto</text>
+
+  <rect x="60" y="670" width="410" height="92" rx="8" fill="#FEFCE8" stroke="#FDE047"/>
+  <text x="80" y="695" font-size="14" font-weight="700" fill="#854D0E">Data Transport Layer</text>
+  <text x="80" y="718" font-size="12" fill="#334155">@supabase/supabase-js (^2.117.2) + @tanstack/react-query</text>
+  <text x="80" y="738" font-size="12" fill="#334155">HTTPS TLS 1.2+ + JWT Bearer Auth (No service_role in browser)</text>
+
+  <!-- Arrows -->
+  <line x1="495" y1="205" x2="585" y2="205" stroke="#2563EB" stroke-width="2.5" marker-end="url(#arrB)"/>
+  <text x="540" y="195" font-size="11" font-weight="600" fill="#1D4ED8" text-anchor="middle">OAuth / JWT</text>
+  <line x1="495" y1="395" x2="585" y2="395" stroke="#334155" stroke-width="2.5" marker-end="url(#arr)"/>
+  <text x="540" y="385" font-size="11" font-weight="600" fill="#334155" text-anchor="middle">REST / RPC</text>
+  <line x1="495" y1="600" x2="585" y2="600" stroke="#334155" stroke-width="2.5" marker-end="url(#arr)"/>
+  <text x="540" y="590" font-size="11" font-weight="600" fill="#334155" text-anchor="middle">S3 / Email</text>
+
+  <!-- Supabase BaaS Tier -->
+  <rect x="590" y="95" width="775" height="690" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+  <rect x="590" y="95" width="775" height="44" rx="14" fill="#065F46"/>
+  <text x="977" y="123" font-size="16" font-weight="700" fill="#FFFFFF" text-anchor="middle">TIER 2: SUPABASE CLOUD BACKEND-AS-A-SERVICE &amp; EXTERNAL SERVICES</text>
+
+  <rect x="615" y="160" width="350" height="105" rx="8" fill="#EFF6FF" stroke="#93C5FD"/>
+  <text x="635" y="185" font-size="14" font-weight="700" fill="#1E40AF">Supabase GoTrue Auth</text>
+  <text x="635" y="208" font-size="12" fill="#334155">• Email/Password &amp; Google OAuth 2.0</text>
+  <text x="635" y="228" font-size="12" fill="#334155">• Issues JWT (auth.uid()) &amp; Refresh Tokens</text>
+  <text x="635" y="248" font-size="12" fill="#334155">• Stores HR Avatar / Metadata Profile</text>
+
+  <rect x="990" y="160" width="350" height="105" rx="8" fill="#F0FDF4" stroke="#86EFAC"/>
+  <text x="1010" y="185" font-size="14" font-weight="700" fill="#166534">PostgREST API + RLS Gate</text>
+  <text x="1010" y="208" font-size="12" fill="#334155">• Auto-REST over all 12 public tables</text>
+  <text x="1010" y="228" font-size="12" fill="#334155">• RLS Policy: auth.uid() IS NOT NULL</text>
+  <text x="1010" y="248" font-size="12" fill="#334155">• Blocks 100% of anon reads/writes</text>
+
+  <!-- PostgreSQL Box -->
+  <rect x="615" y="285" width="725" height="295" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.5"/>
+  <text x="635" y="312" font-size="15" font-weight="700" fill="#0F172A">PostgreSQL 15+ Relational Database (12 Tables, 2 Triggers, 3 RPCs)</text>
+
+  <rect x="635" y="328" width="335" height="232" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="650" y="352" font-size="13" font-weight="700" fill="#1E3A8A">12 Core Schema Tables</text>
+  <text x="650" y="375" font-size="12" fill="#334155">Master: departments, trainings, employees</text>
+  <text x="650" y="397" font-size="12" fill="#334155">Scheduling: training_schedules, schedule_employees</text>
+  <text x="650" y="419" font-size="12" fill="#334155">Compliance: attendance, employee_training_history</text>
+  <text x="650" y="441" font-size="12" fill="#334155">Assessments: quizzes, quiz_results</text>
+  <text x="650" y="463" font-size="12" fill="#334155">Resources/Logs: training_materials, notifications</text>
+  <text x="650" y="485" font-size="12" fill="#334155">Audit: audit_log (append-only trigger)</text>
+  <text x="650" y="512" font-size="11.5" fill="#64748B">Seq: employee_code_seq (FC101+) • 14 Indexes</text>
+  <text x="650" y="532" font-size="11.5" fill="#64748B">Zero dummy seed rows in database_setup.sql</text>
+
+  <rect x="990" y="328" width="330" height="232" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
+  <text x="1005" y="352" font-size="13" font-weight="700" fill="#065F46">Triggers &amp; SECURITY DEFINER RPCs</text>
+  <text x="1005" y="375" font-size="12" fill="#334155">• trg_protect_employee_code (immutable FCxxx)</text>
+  <text x="1005" y="397" font-size="12" fill="#334155">• trg_protect_audit_log (append-only lock)</text>
+  <text x="1005" y="423" font-size="12" font-weight="600" fill="#0F172A">RPC 1: mark_attendance_and_update_history</text>
+  <text x="1015" y="442" font-size="11.5" fill="#475569">Atomic attendance + history + overdue clear</text>
+  <text x="1005" y="467" font-size="12" font-weight="600" fill="#0F172A">RPC 2: refresh_overdue_training_statuses</text>
+  <text x="1015" y="486" font-size="11.5" fill="#475569">Promotes due_date &lt; CURRENT_DATE to overdue</text>
+  <text x="1005" y="511" font-size="12" font-weight="600" fill="#0F172A">RPC 3: purge_expired_training_deletions</text>
+  <text x="1015" y="530" font-size="11.5" fill="#475569">Removes trainings after 7-day deletion window</text>
+
+  <!-- Storage & External Services -->
+  <rect x="615" y="600" width="350" height="162" rx="8" fill="#FFF7ED" stroke="#FDBA74"/>
+  <text x="635" y="625" font-size="14" font-weight="700" fill="#9A3412">Supabase Storage (training-materials)</text>
+  <text x="635" y="649" font-size="12" fill="#334155">• Bucket: training-materials (max 50 MB)</text>
+  <text x="635" y="670" font-size="12" fill="#334155">• Public URL Read; Authenticated Upload/Delete</text>
+  <text x="635" y="691" font-size="12" fill="#334155">• Stores PDF, DOC/DOCX, PPT/PPTX, MP4, Images</text>
+  <text x="635" y="712" font-size="12" fill="#334155">• External URL links supported for large media</text>
+
+  <rect x="990" y="600" width="350" height="162" rx="8" fill="#FAF5FF" stroke="#D8B4FE"/>
+  <text x="1010" y="625" font-size="14" font-weight="700" fill="#6B21A8">External Notification &amp; Quiz Ecosystem</text>
+  <text x="1010" y="649" font-size="12" fill="#334155">• EmailJS REST API (optional automatic dispatch)</text>
+  <text x="1010" y="670" font-size="12" fill="#334155">• Gmail Web / Outlook Web / OS mailto: Client</text>
+  <text x="1010" y="691" font-size="12" fill="#334155">• Google Forms External Quiz Assessments</text>
+  <text x="1010" y="712" font-size="12" fill="#334155">• Physical Print / A4 PDF Sign-Off Workflow</text>
+</svg>

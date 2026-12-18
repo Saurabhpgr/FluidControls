@@ -1,14 +1,13 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { NavLink, useNavigate, Outlet } from 'react-router-dom'
 import { 
   LayoutDashboard, BookOpen, CalendarDays, Users, ClipboardCheck,
   FileQuestion, FolderOpen, BarChart3, Mail, LogOut, Menu, X,
-  Bell, ChevronRight
+  ChevronRight
 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { NotificationCenter } from '@/components/layout/NotificationCenter'
 import { UserProfileMenu } from '@/components/layout/UserProfileMenu'
-import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 const navItems = [

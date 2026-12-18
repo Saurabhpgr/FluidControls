@@ -1,18 +1,18 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { 
-  BookOpen, CalendarDays, Users, AlertTriangle, TrendingUp, 
-  CheckCircle, Clock, Plus, ChevronRight, Activity
+import {
+  BookOpen, CalendarDays, Users, AlertTriangle, TrendingUp,
+  CheckCircle, Clock, Plus, ChevronRight, Activity, RefreshCw
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
-import { formatDate, getStatusColor } from '@/lib/utils'
+import { formatDate, getStatusColor, isHistoryOverdue, toLocalDateString, extractErrorMessage } from '@/lib/utils'
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   BarChart, Bar, PieChart, Pie, Cell, Legend
 } from 'recharts'
+import { toast } from 'sonner'
 import type { TrainingSchedule } from '@/types'
 
 interface Stats {
@@ -36,6 +36,7 @@ export default function DashboardPage() {
   const [deptCompliance, setDeptCompliance] = useState<{ name: string; rate: number }[]>([])
   const [trainingParticipation, setTrainingParticipation] = useState<{ name: string; value: number }[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
   useEffect(() => {
     loadDashboard()
@@ -43,90 +44,143 @@ export default function DashboardPage() {
 
   const loadDashboard = async () => {
     setLoading(true)
+    setLoadError(null)
     try {
-      // Sync overdue statuses automatically in the background
-      void Promise.resolve(supabase.rpc('refresh_overdue_training_statuses')).catch(() => {})
+      // Sync overdue statuses before reading history (non-blocking if RPC is unavailable)
+      const { error: rpcErr } = await supabase.rpc('refresh_overdue_training_statuses')
+      if (rpcErr) {
+        console.warn('Overdue status refresh skipped:', rpcErr.message)
+      }
 
       const now = new Date()
       const quarterStart = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1)
       const quarterEnd = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3 + 3, 0)
-      const next7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+      const next7Days = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7)
 
-      const todayStr = now.toISOString().split('T')[0]
+      const todayStr = toLocalDateString(now)
+      const quarterStartStr = toLocalDateString(quarterStart)
+      const quarterEndStr = toLocalDateString(quarterEnd)
+      const next7DaysStr = toLocalDateString(next7Days)
 
       const [
-        { count: totalTrainings },
-        { count: totalEmployees },
-        { data: quarterSchedules },
-        { data: historyData },
-        { data: upcoming },
-        { data: departments },
+        trainingsRes,
+        employeesRes,
+        quarterRes,
+        historyRes,
+        upcomingRes,
+        departmentsRes,
       ] = await Promise.all([
-        supabase.from('trainings').select('*', { count: 'exact', head: true }).eq('is_active', true),
-        supabase.from('employees').select('*', { count: 'exact', head: true }).eq('is_active', true),
-        supabase.from('training_schedules').select('status').gte('scheduled_date', quarterStart.toISOString().split('T')[0]).lte('scheduled_date', quarterEnd.toISOString().split('T')[0]),
-        supabase.from('employee_training_history').select('status, completed_on, due_date, training_id'),
-        supabase.from('training_schedules').select('*, trainings(name)').in('status', ['planned', 'ongoing']).gte('scheduled_date', todayStr).lte('scheduled_date', next7Days.toISOString().split('T')[0]).order('scheduled_date').limit(5),
-        supabase.from('departments').select('id, name'),
+        supabase.from('trainings').select('id, name, is_active'),
+        supabase.from('employees').select('id, department_id, is_active'),
+        supabase
+          .from('training_schedules')
+          .select('status')
+          .gte('scheduled_date', quarterStartStr)
+          .lte('scheduled_date', quarterEndStr),
+        supabase
+          .from('employee_training_history')
+          .select('employee_id, training_id, status, completed_on, due_date, training_schedules(status)'),
+        supabase
+          .from('training_schedules')
+          .select('*, trainings(name)')
+          .in('status', ['planned', 'ongoing'])
+          .gte('scheduled_date', todayStr)
+          .lte('scheduled_date', next7DaysStr)
+          .order('scheduled_date'),
+        supabase.from('departments').select('id, name').order('name'),
       ])
 
-      const activeHistory = historyData?.filter(h => h.status !== 'rescheduled') || []
+      const firstError =
+        trainingsRes.error ||
+        employeesRes.error ||
+        quarterRes.error ||
+        historyRes.error ||
+        upcomingRes.error ||
+        departmentsRes.error
+
+      if (firstError) {
+        throw firstError
+      }
+
+      const allTrainings = trainingsRes.data || []
+      const allEmployees = employeesRes.data || []
+      const quarterSchedules = (quarterRes.data || []).filter(s => s.status !== 'cancelled')
+      const historyData = (historyRes.data || []) as unknown as {
+        employee_id: string
+        training_id: string
+        status: string
+        completed_on: string | null
+        due_date: string | null
+        training_schedules?: { status?: string } | null
+      }[]
+      const allUpcoming = upcomingRes.data || []
+      const departments = departmentsRes.data || []
+
+      const activeTrainingsCount = allTrainings.filter(t => t.is_active).length
+      const activeEmployees = allEmployees.filter(e => e.is_active)
+
+      const activeHistory = historyData.filter(
+        h => h.status !== 'rescheduled' && h.training_schedules?.status !== 'cancelled'
+      )
       const completed = activeHistory.filter(h => h.status === 'completed').length
       const total = activeHistory.length
-      const overdue = activeHistory.filter(h => h.status === 'overdue' || (h.status === 'pending' && h.due_date && h.due_date < todayStr)).length
+      const overdue = activeHistory.filter(h => isHistoryOverdue(h.status, h.due_date, todayStr)).length
 
       setStats({
-        totalTrainings: totalTrainings || 0,
-        totalEmployees: totalEmployees || 0,
-        scheduledThisQuarter: quarterSchedules?.length || 0,
+        totalTrainings: activeTrainingsCount,
+        totalEmployees: activeEmployees.length,
+        scheduledThisQuarter: quarterSchedules.length,
         completionRate: total > 0 ? Math.round((completed / total) * 100) : 0,
         overdueCount: overdue,
-        upcomingCount: upcoming?.length || 0,
+        upcomingCount: allUpcoming.length,
       })
 
-      setUpcomingSchedules((upcoming || []) as unknown as TrainingSchedule[])
+      setUpcomingSchedules(allUpcoming.slice(0, 5) as unknown as TrainingSchedule[])
 
-      // Build completion trend (last 6 months)
-      const months = []
+      // Build completion trend (last 6 calendar months without day-31 month-overflow bug)
+      const months: { month: string; completed: number; pending: number }[] = []
       for (let i = 5; i >= 0; i--) {
-        const d = new Date()
-        d.setMonth(d.getMonth() - i)
-        const monthKey = d.toISOString().slice(0, 7)
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
+        const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
         const monthLabel = d.toLocaleString('en', { month: 'short' })
-        const monthCompleted = historyData?.filter(h => h.completed_on?.startsWith(monthKey)).length || 0
-        const monthPending = historyData?.filter(h => h.status === 'pending' && h.due_date?.startsWith(monthKey)).length || 0
+        const monthCompleted = activeHistory.filter(
+          h => h.status === 'completed' && h.completed_on?.startsWith(monthKey)
+        ).length
+        const monthPending = activeHistory.filter(
+          h => (h.status === 'pending' || h.status === 'overdue') && h.due_date?.startsWith(monthKey)
+        ).length
         months.push({ month: monthLabel, completed: monthCompleted, pending: monthPending })
       }
       setCompletionTrend(months)
 
-      // Department compliance
-      if (departments) {
-        const deptData = await Promise.all(
-          departments.map(async dept => {
-            const { data: empIds } = await supabase.from('employees').select('id').eq('department_id', dept.id).eq('is_active', true)
-            if (!empIds?.length) return { name: dept.name, rate: 0 }
-            const ids = empIds.map(e => e.id)
-            const { data: deptHistory } = await supabase.from('employee_training_history').select('status').in('employee_id', ids)
-            const activeDeptHistory = (deptHistory || []).filter(h => h.status !== 'rescheduled')
-            const deptTotal = activeDeptHistory.length
-            const deptCompleted = activeDeptHistory.filter(h => h.status === 'completed').length
-            return { name: dept.name, rate: deptTotal > 0 ? Math.round((deptCompleted / deptTotal) * 100) : 0 }
-          })
+      // Department compliance (computed in memory without N+1 queries)
+      const deptData = departments.map(dept => {
+        const activeDeptEmpIds = new Set(
+          activeEmployees.filter(e => e.department_id === dept.id).map(e => e.id)
         )
-        setDeptCompliance(deptData)
-      }
+        if (activeDeptEmpIds.size === 0) return { name: dept.name, rate: 0 }
+        const deptHistory = activeHistory.filter(h => activeDeptEmpIds.has(h.employee_id))
+        const deptCompleted = deptHistory.filter(h => h.status === 'completed').length
+        return {
+          name: dept.name,
+          rate: deptHistory.length > 0 ? Math.round((deptCompleted / deptHistory.length) * 100) : 0,
+        }
+      })
+      setDeptCompliance(deptData)
 
-      // Training participation
-      const { data: allActiveTrainings } = await supabase.from('trainings').select('id, name').eq('is_active', true)
-      if (allActiveTrainings && historyData) {
-        const participation = allActiveTrainings.map(t => ({
+      // Training participation across all courses (excluding superseded rescheduled rows)
+      const participation = allTrainings
+        .map(t => ({
           name: t.name,
-          value: historyData.filter(h => (h as unknown as { training_id: string }).training_id === t.id).length,
-        })).filter(t => t.value > 0)
-        setTrainingParticipation(participation)
-      }
-    } catch (err) {
+          value: activeHistory.filter(h => h.training_id === t.id).length,
+        }))
+        .filter(t => t.value > 0)
+      setTrainingParticipation(participation)
+    } catch (err: unknown) {
       console.error('Dashboard load error:', err)
+      const msg = extractErrorMessage(err, 'Failed to load dashboard data from Supabase')
+      setLoadError(msg)
+      toast.error(msg)
     } finally {
       setLoading(false)
     }
@@ -158,6 +212,9 @@ export default function DashboardPage() {
           <p className="page-subtitle">FluidControl Employee Training Management System</p>
         </div>
         <div className="flex flex-wrap gap-2 sm:gap-3">
+          <Button variant="outline" size="sm" onClick={loadDashboard} className="flex-shrink-0" title="Refresh Dashboard">
+            <RefreshCw className="h-4 w-4" />
+          </Button>
           <Button asChild variant="outline" size="sm" className="flex-1 sm:flex-none">
             <Link to="/trainings"><Plus className="h-4 w-4" /> New Training</Link>
           </Button>
@@ -166,6 +223,22 @@ export default function DashboardPage() {
           </Button>
         </div>
       </div>
+
+      {/* Error banner if database fetch failed */}
+      {loadError && (
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-3.5 sm:p-4 bg-amber-50 border border-amber-200 rounded-xl">
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="h-5 w-5 text-amber-600 flex-shrink-0" />
+            <div>
+              <p className="text-sm font-semibold text-amber-900">Unable to load some dashboard metrics</p>
+              <p className="text-xs text-amber-700 mt-0.5">{loadError}</p>
+            </div>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadDashboard} className="border-amber-300 text-amber-900 hover:bg-amber-100">
+            <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Retry
+          </Button>
+        </div>
+      )}
 
       {/* Overdue alert banner */}
       {stats.overdueCount > 0 && (
@@ -217,7 +290,7 @@ export default function DashboardPage() {
                 <Tooltip />
                 <Legend />
                 <Line type="monotone" dataKey="completed" stroke="#10B981" strokeWidth={2} dot={{ fill: '#10B981' }} name="Completed" />
-                <Line type="monotone" dataKey="pending" stroke="#F59E0B" strokeWidth={2} dot={{ fill: '#F59E0B' }} name="Pending" />
+                <Line type="monotone" dataKey="pending" stroke="#F59E0B" strokeWidth={2} dot={{ fill: '#F59E0B' }} name="Pending / Overdue" />
               </LineChart>
             </ResponsiveContainer>
           </CardContent>

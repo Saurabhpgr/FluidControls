@@ -18,9 +18,8 @@
 
 ## 2. Code Consolidation & Deduplication
 
-- **Export Sanitation:** Consolidated CSV and Excel export sanitation into `src/lib/excel.ts` (`sanitizeFormulaInjection`) to prevent duplicate formula escaping routines.
+- **Export Sanitation:** Consolidated CSV and Excel export sanitation into `src/lib/excel.ts` (`sanitizeCellValue`) to prevent duplicate formula escaping routines.
 - **Vector PDF Generation:** Unified document headers, footers, page numbering, and signature lines in `src/lib/pdf.ts`.
-- **System Settings Caching:** Centralized setting fetches and TTL in-memory caching into `src/lib/settings.ts`.
 - **Transactional Attendance:** Removed redundant client-side batch mutations in favor of PostgreSQL atomic RPC `mark_attendance_and_update_history`.
 
 ---

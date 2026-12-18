@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Plus,
   Pencil,
@@ -41,8 +41,8 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
+import { extractErrorMessage } from '@/lib/utils'
 import { toast } from 'sonner'
 import type { Database } from '@/types/database'
 import type { Employee, Department } from '@/types'
@@ -83,15 +83,6 @@ const defaultEmpForm: EmpForm = {
 
 const defaultDeptForm: DeptForm = { name: '' }
 
-function extractErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.message) return err.message
-  if (err && typeof err === 'object' && 'message' in err) {
-    const msg = (err as { message?: unknown }).message
-    if (typeof msg === 'string' && msg.trim()) return msg
-  }
-  return fallback
-}
-
 function computeNextEmployeeCode(existingCodes: string[], offset = 0): string {
   const used = new Set(existingCodes.map(c => c.trim().toUpperCase()))
   let maxNum = 100
@@ -115,8 +106,10 @@ export default function EmployeesPage() {
   const [employees, setEmployees] = useState<Employee[]>([])
   const [departments, setDepartments] = useState<Department[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [deptFilter, setDeptFilter] = useState('all')
+  const [showDuplicatesOnly, setShowDuplicatesOnly] = useState(false)
   const [empDialog, setEmpDialog] = useState(false)
   const [deptDialog, setDeptDialog] = useState(false)
   const [importDialog, setImportDialog] = useState(false)
@@ -128,7 +121,7 @@ export default function EmployeesPage() {
 
   // Department member management & delete state
   const [deptMemberSearch, setDeptMemberSearch] = useState('')
-  const [assignEmpId, setAssignEmpId] = useState('')
+  const [assignEmpSearch, setAssignEmpSearch] = useState('')
   const [movingEmpId, setMovingEmpId] = useState<string | null>(null)
   const [deleteEmpTarget, setDeleteEmpTarget] = useState<Employee | null>(null)
   const [deleteDeptTarget, setDeleteDeptTarget] = useState<Department | null>(null)
@@ -147,13 +140,23 @@ export default function EmployeesPage() {
 
   const loadAll = async () => {
     setLoading(true)
-    const [{ data: e }, { data: d }] = await Promise.all([
-      supabase.from('employees').select('*, departments(name)').order('name'),
-      supabase.from('departments').select('*').order('name'),
-    ])
-    setEmployees((e || []) as unknown as Employee[])
-    setDepartments(d || [])
-    setLoading(false)
+    setLoadError(null)
+    try {
+      const [empRes, deptRes] = await Promise.all([
+        supabase.from('employees').select('*, departments(name)').order('name'),
+        supabase.from('departments').select('*').order('name'),
+      ])
+      const firstErr = empRes.error || deptRes.error
+      if (firstErr) throw firstErr
+      setEmployees((empRes.data || []) as unknown as Employee[])
+      setDepartments(deptRes.data || [])
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Failed to load employees and departments from database')
+      setLoadError(msg)
+      toast.error(msg)
+    } finally {
+      setLoading(false)
+    }
   }
 
   const openEmpCreate = (prefillDeptId = '') => {
@@ -176,13 +179,38 @@ export default function EmployeesPage() {
   }
 
   const handleSaveEmp = async () => {
-    if (!empForm.name.trim() || !empForm.email.trim() || !empForm.department_id || !empForm.designation.trim()) {
+    const cleanName = empForm.name.trim()
+    const cleanEmail = empForm.email.trim().toLowerCase()
+    const cleanDesignation = empForm.designation.trim()
+
+    if (!cleanName || !cleanEmail || !empForm.department_id || !cleanDesignation) {
       toast.error('All fields marked with * are required')
       return
     }
 
-    if (!empForm.email.includes('@')) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       toast.error('Please enter a valid email address')
+      return
+    }
+
+    const dupEmail = employees.find(
+      e => e.id !== editingEmp?.id && e.email.trim().toLowerCase() === cleanEmail
+    )
+    if (dupEmail) {
+      toast.error(`Duplicate email: ${dupEmail.name} (${dupEmail.employee_code}) already uses "${dupEmail.email}"`)
+      return
+    }
+
+    const dupNameDept = employees.find(
+      e =>
+        e.id !== editingEmp?.id &&
+        e.department_id === empForm.department_id &&
+        e.name.trim().toLowerCase() === cleanName.toLowerCase()
+    )
+    if (dupNameDept) {
+      toast.error(
+        `Duplicate employee: "${dupNameDept.name}" (${dupNameDept.employee_code}) already exists in this department`
+      )
       return
     }
 
@@ -191,23 +219,28 @@ export default function EmployeesPage() {
       if (editingEmp) {
         // Employee Code is strictly immutable: omit from update payload
         const updatePayload = {
-          name: empForm.name.trim(),
-          email: empForm.email.trim(),
+          name: cleanName,
+          email: cleanEmail,
           department_id: empForm.department_id,
-          designation: empForm.designation.trim(),
+          designation: cleanDesignation,
           is_active: empForm.is_active,
         }
-        const { error } = await supabase.from('employees').update(updatePayload).eq('id', editingEmp.id)
+        const { error } = await supabase
+          .from('employees')
+          .update(updatePayload)
+          .eq('id', editingEmp.id)
+          .select('id')
+          .single()
         if (error) throw error
-        await logAudit({ action: 'employee_updated', entity_type: 'employee', entity_id: editingEmp.id, details: { name: empForm.name, code: editingEmp.employee_code } })
+        await logAudit({ action: 'employee_updated', entity_type: 'employee', entity_id: editingEmp.id, details: { name: cleanName, code: editingEmp.employee_code } })
         toast.success('Employee updated successfully')
       } else {
         // New Employee: try DB sequence default first, with automatic FCxxx fallback if DB default is missing or collides
         const baseInsert: Database['public']['Tables']['employees']['Insert'] = {
-          name: empForm.name.trim(),
-          email: empForm.email.trim(),
+          name: cleanName,
+          email: cleanEmail,
           department_id: empForm.department_id,
-          designation: empForm.designation.trim(),
+          designation: cleanDesignation,
           is_active: empForm.is_active,
         }
         if (empForm.employee_code.trim()) {
@@ -281,9 +314,14 @@ export default function EmployeesPage() {
   }
 
   const toggleEmpActive = async (emp: Employee) => {
-    const { error } = await supabase.from('employees').update({ is_active: !emp.is_active }).eq('id', emp.id)
+    const { error } = await supabase
+      .from('employees')
+      .update({ is_active: !emp.is_active })
+      .eq('id', emp.id)
+      .select('id')
+      .single()
     if (error) {
-      toast.error('Failed to update status')
+      toast.error(extractErrorMessage(error, 'Failed to update status'))
       return
     }
     toast.success(`Employee ${emp.is_active ? 'deactivated (code retained)' : 'activated'}`)
@@ -294,7 +332,7 @@ export default function EmployeesPage() {
     setEditingDept(null)
     setDeptForm(defaultDeptForm)
     setDeptMemberSearch('')
-    setAssignEmpId('')
+    setAssignEmpSearch('')
     setMovingEmpId(null)
     setDeptDialog(true)
   }
@@ -303,58 +341,70 @@ export default function EmployeesPage() {
     setEditingDept(d)
     setDeptForm({ name: d.name })
     setDeptMemberSearch('')
-    setAssignEmpId('')
+    setAssignEmpSearch('')
     setMovingEmpId(null)
     setDeptDialog(true)
   }
 
   const handleSaveDept = async () => {
-    if (!deptForm.name.trim()) {
+    const cleanName = deptForm.name.trim()
+    if (!cleanName) {
       toast.error('Department name is required')
+      return
+    }
+    const duplicateDept = departments.find(
+      d => d.id !== editingDept?.id && d.name.trim().toLowerCase() === cleanName.toLowerCase()
+    )
+    if (duplicateDept) {
+      toast.error(`Department "${duplicateDept.name}" already exists`)
       return
     }
     setSaving(true)
     try {
       if (editingDept) {
-        const cleanName = deptForm.name.trim()
-        const { error } = await supabase.from('departments').update({ name: cleanName }).eq('id', editingDept.id)
+        const { error } = await supabase
+          .from('departments')
+          .update({ name: cleanName })
+          .eq('id', editingDept.id)
+          .select('id')
+          .single()
         if (error) throw error
         setEditingDept({ ...editingDept, name: cleanName })
         await logAudit({ action: 'department_updated', entity_type: 'department', entity_id: editingDept.id, details: { name: cleanName } })
         toast.success('Department name updated')
       } else {
-        const { data, error } = await supabase.from('departments').insert({ name: deptForm.name.trim() }).select().single()
+        const { data, error } = await supabase.from('departments').insert({ name: cleanName }).select().single()
         if (error) throw error
         await logAudit({ action: 'department_created', entity_type: 'department', entity_id: data.id, details: { name: data.name } })
         toast.success('Department created')
         setDeptDialog(false)
       }
       loadAll()
-    } catch {
-      toast.error('Failed to save department')
+    } catch (err) {
+      toast.error(extractErrorMessage(err, 'Failed to save department'))
     } finally {
       setSaving(false)
     }
   }
 
-  const handleAssignExistingToDept = async () => {
-    if (!editingDept || !assignEmpId) return
+  const handleAssignExistingToDept = async (empId: string) => {
+    if (!editingDept || !empId) return
     setSaving(true)
     try {
-      const targetEmp = employees.find(e => e.id === assignEmpId)
+      const targetEmp = employees.find(e => e.id === empId)
       const { error } = await supabase
         .from('employees')
         .update({ department_id: editingDept.id })
-        .eq('id', assignEmpId)
+        .eq('id', empId)
       if (error) throw error
       await logAudit({
         action: 'employee_department_assigned',
         entity_type: 'employee',
-        entity_id: assignEmpId,
+        entity_id: empId,
         details: { department_id: editingDept.id, department_name: editingDept.name },
       })
       toast.success(`Added ${targetEmp?.name || 'employee'} to ${editingDept.name}`)
-      setAssignEmpId('')
+      setAssignEmpSearch('')
       loadAll()
     } catch {
       toast.error('Failed to assign employee to department')
@@ -521,20 +571,38 @@ export default function EmployeesPage() {
         return
       }
 
-      // Existing employee codes in DB for fast lookup (all active + inactive/retired)
+      // Existing employee codes & emails in DB for fast lookup (all active + inactive/retired)
       const existingCodeMap = new Set(employees.map(e => e.employee_code.trim().toUpperCase()))
+      const existingEmailMap = new Map(employees.map(e => [e.email.trim().toLowerCase(), e]))
+      const existingNameDeptMap = new Map(
+        employees.map(e => [`${e.name.trim().toLowerCase()}__${(e.departments?.name || '').trim().toLowerCase()}`, e])
+      )
       const fileCodeOccurrences = new Map<string, number>()
+      const fileEmailOccurrences = new Map<string, number>()
+      const fileNameDeptOccurrences = new Map<string, number>()
 
-      // First pass: count code occurrences within file
+      // First pass: count code, email, and name+dept occurrences within file
       rawData.forEach(row => {
-        for (const [k, v] of Object.entries(row)) {
-          const lk = k.toLowerCase().replace(/[^a-z]/g, '')
-          if (lk === 'employeecode' || lk === 'empcode' || lk === 'code' || lk === 'empid' || lk === 'id') {
-            const code = String(v).trim().toUpperCase()
-            if (code) {
-              fileCodeOccurrences.set(code, (fileCodeOccurrences.get(code) || 0) + 1)
+        const findField = (...targets: string[]) => {
+          for (const target of targets) {
+            const cleanTarget = target.toLowerCase().replace(/[^a-z]/g, '')
+            for (const [k, v] of Object.entries(row)) {
+              if (k.toLowerCase().replace(/[^a-z]/g, '') === cleanTarget) return String(v).trim()
             }
           }
+          return ''
+        }
+        const code = findField('Employee Code', 'EmployeeCode', 'Emp Code', 'Code', 'Emp ID', 'ID', 'Staff ID').toUpperCase()
+        if (code) fileCodeOccurrences.set(code, (fileCodeOccurrences.get(code) || 0) + 1)
+
+        const email = findField('Email', 'Email Address', 'EmailAddress', 'Mail', 'E-mail').toLowerCase()
+        if (email) fileEmailOccurrences.set(email, (fileEmailOccurrences.get(email) || 0) + 1)
+
+        const name = findField('Name', 'Employee Name', 'Full Name', 'Emp Name', 'Staff Name').toLowerCase()
+        const dept = findField('Department', 'Dept', 'Department Name', 'Team').toLowerCase()
+        if (name && dept) {
+          const key = `${name}__${dept}`
+          fileNameDeptOccurrences.set(key, (fileNameDeptOccurrences.get(key) || 0) + 1)
         }
       })
 
@@ -556,7 +624,7 @@ export default function EmployeesPage() {
         const rawCode = getVal('Employee Code', 'EmployeeCode', 'Emp Code', 'Code', 'Emp ID', 'ID', 'Staff ID')
         const code = rawCode.toUpperCase()
         const name = getVal('Name', 'Employee Name', 'Full Name', 'Emp Name', 'Staff Name')
-        const email = getVal('Email', 'Email Address', 'EmailAddress', 'Mail', 'E-mail')
+        const email = getVal('Email', 'Email Address', 'EmailAddress', 'Mail', 'E-mail').toLowerCase()
         const departmentName = getVal('Department', 'Dept', 'Department Name', 'Team')
         const designation = getVal('Designation', 'Role', 'Title', 'Job Title', 'Position')
         const statusVal = getVal('Status', 'Active Status', 'State', 'Is Active').toLowerCase()
@@ -585,12 +653,26 @@ export default function EmployeesPage() {
           if (!name) {
             valid = false
             error = 'Missing Name'
-          } else if (!email || !email.includes('@')) {
+          } else if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
             valid = false
             error = 'Invalid Email'
+          } else if ((fileEmailOccurrences.get(email) || 0) > 1) {
+            valid = false
+            error = `Duplicate email '${email}' in import file`
+          } else if (existingEmailMap.has(email)) {
+            const existing = existingEmailMap.get(email)!
+            valid = false
+            error = `Email already registered to ${existing.name} (${existing.employee_code})`
           } else if (!departmentName) {
             valid = false
             error = 'Missing Department'
+          } else if ((fileNameDeptOccurrences.get(`${name.toLowerCase()}__${departmentName.toLowerCase()}`) || 0) > 1) {
+            valid = false
+            error = `Duplicate '${name}' in '${departmentName}' within import file`
+          } else if (existingNameDeptMap.has(`${name.toLowerCase()}__${departmentName.toLowerCase()}`)) {
+            const existing = existingNameDeptMap.get(`${name.toLowerCase()}__${departmentName.toLowerCase()}`)!
+            valid = false
+            error = `'${name}' already exists in '${departmentName}' (${existing.employee_code})`
           } else if (!designation) {
             valid = false
             error = 'Missing Designation'
@@ -650,9 +732,10 @@ export default function EmployeesPage() {
             .insert({ name: cleanName })
             .select()
             .single()
-          if (!deptErr && newDept) {
-            deptMap.set(cleanName.toLowerCase(), newDept.id)
+          if (deptErr || !newDept) {
+            throw deptErr || new Error(`Failed to create department "${cleanName}"`)
           }
+          deptMap.set(cleanName.toLowerCase(), newDept.id)
         }
       }
 
@@ -720,7 +803,35 @@ export default function EmployeesPage() {
     }
   }
 
+  const duplicateEmpIds = useMemo(() => {
+    const emailCounts = new Map<string, string[]>()
+    const nameDeptCounts = new Map<string, string[]>()
+
+    for (const emp of employees) {
+      const emailKey = emp.email.trim().toLowerCase()
+      if (emailKey) {
+        const list = emailCounts.get(emailKey) || []
+        list.push(emp.id)
+        emailCounts.set(emailKey, list)
+      }
+      const ndKey = `${emp.name.trim().toLowerCase()}__${emp.department_id}`
+      const ndList = nameDeptCounts.get(ndKey) || []
+      ndList.push(emp.id)
+      nameDeptCounts.set(ndKey, ndList)
+    }
+
+    const dups = new Set<string>()
+    for (const ids of emailCounts.values()) {
+      if (ids.length > 1) ids.forEach(id => dups.add(id))
+    }
+    for (const ids of nameDeptCounts.values()) {
+      if (ids.length > 1) ids.forEach(id => dups.add(id))
+    }
+    return dups
+  }, [employees])
+
   const filteredEmp = employees.filter(e => {
+    if (showDuplicatesOnly && duplicateEmpIds.size > 0 && !duplicateEmpIds.has(e.id)) return false
     const matchSearch =
       e.name.toLowerCase().includes(search.toLowerCase()) ||
       e.employee_code.toLowerCase().includes(search.toLowerCase()) ||
@@ -729,6 +840,8 @@ export default function EmployeesPage() {
     const matchDept = deptFilter === 'all' || e.department_id === deptFilter
     return matchSearch && matchDept
   })
+
+  const activeEmpCount = employees.filter(e => e.is_active).length
 
   const validRowsCount = parsedRows.filter(r => r.valid).length
   const newRowsCount = parsedRows.filter(r => r.valid && !r.isExisting).length
@@ -742,7 +855,9 @@ export default function EmployeesPage() {
         <div>
           <h1 className="page-title">Employees & Groups</h1>
           <p className="page-subtitle">
-            {employees.filter(e => e.is_active).length} active employees across {departments.length} departments
+            {activeEmpCount === employees.length
+              ? `${activeEmpCount} active employees across ${departments.length} departments`
+              : `${activeEmpCount} active of ${employees.length} employees across ${departments.length} departments`}
           </p>
         </div>
 
@@ -813,6 +928,37 @@ export default function EmployeesPage() {
         </div>
       </div>
 
+      {loadError && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 flex-shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={loadAll}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {duplicateEmpIds.size > 0 && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 text-amber-600 flex-shrink-0" />
+            <span>
+              <strong>{duplicateEmpIds.size} duplicate employee record(s)</strong> found in database (matching email or name + department). Review and delete redundant entries.
+            </span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowDuplicatesOnly(v => !v)}
+            className="border-amber-300 bg-white hover:bg-amber-100 text-amber-900 flex-shrink-0"
+          >
+            {showDuplicatesOnly ? 'Show All Employees' : 'Filter Duplicates Only'}
+          </Button>
+        </div>
+      )}
+
       <Tabs defaultValue="employees">
         <TabsList className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex">
           <TabsTrigger value="employees">Employees</TabsTrigger>
@@ -845,13 +991,14 @@ export default function EmployeesPage() {
                     ))}
                   </SelectContent>
                 </Select>
-                {search || deptFilter !== 'all' ? (
+                {search || deptFilter !== 'all' || showDuplicatesOnly ? (
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => {
                       setSearch('')
                       setDeptFilter('all')
+                      setShowDuplicatesOnly(false)
                     }}
                     className="h-9 text-xs"
                   >
@@ -896,7 +1043,16 @@ export default function EmployeesPage() {
                               {emp.employee_code}
                             </Badge>
                           </td>
-                          <td className="font-medium whitespace-nowrap">{emp.name}</td>
+                          <td className="font-medium whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <span>{emp.name}</span>
+                              {duplicateEmpIds.has(emp.id) && (
+                                <Badge variant="warning" className="text-[10px]">
+                                  Duplicate
+                                </Badge>
+                              )}
+                            </div>
+                          </td>
                           <td className="text-muted-foreground whitespace-nowrap text-xs">{emp.email}</td>
                           <td className="whitespace-nowrap">{emp.departments?.name || '—'}</td>
                           <td className="whitespace-nowrap">{emp.designation}</td>
@@ -1008,35 +1164,16 @@ export default function EmployeesPage() {
                           </div>
                         </td>
                         <td>
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-8 text-xs"
-                              onClick={() => openDeptEdit(d)}
-                              title="Manage Department & Employees"
-                            >
-                              <Users className="h-3.5 w-3.5 mr-1.5 text-primary" /> Manage ({deptEmps.length})
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={() => openDeptEdit(d)}
-                              title="Edit Department"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-8 w-8 text-red-500 hover:text-red-700 hover:bg-red-50"
-                              onClick={() => setDeleteDeptTarget(d)}
-                              title="Delete Department"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8"
+                            onClick={() => openDeptEdit(d)}
+                            title="Edit & Manage Department"
+                            aria-label={`Edit ${d.name}`}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
                         </td>
                       </tr>
                     )})}
@@ -1367,6 +1504,16 @@ export default function EmployeesPage() {
               )
             })
             const assignableEmployees = employees.filter(e => e.department_id !== editingDept.id)
+            const assignQuery = assignEmpSearch.trim().toLowerCase()
+            const filteredAssignable = !assignQuery
+              ? assignableEmployees
+              : assignableEmployees.filter(emp =>
+                  emp.name.toLowerCase().includes(assignQuery) ||
+                  emp.employee_code.toLowerCase().includes(assignQuery) ||
+                  emp.email.toLowerCase().includes(assignQuery) ||
+                  emp.designation.toLowerCase().includes(assignQuery) ||
+                  (emp.departments?.name || '').toLowerCase().includes(assignQuery)
+                )
             const otherDepartments = departments.filter(d => d.id !== editingDept.id)
 
             return (
@@ -1387,42 +1534,78 @@ export default function EmployeesPage() {
                   </div>
                 </div>
 
-                {/* Add / Assign Employees into this Department */}
-                <div className="p-3.5 rounded-xl border bg-background space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold text-foreground">Add Employees to {editingDept.name}</p>
-                      <p className="text-[11px] text-muted-foreground">Create a new employee directly here or transfer an existing employee</p>
-                    </div>
-                    <Button size="sm" onClick={() => openEmpCreate(editingDept.id)} className="h-8 text-xs flex-shrink-0">
-                      <UserPlus className="h-3.5 w-3.5 mr-1.5" /> New Employee
-                    </Button>
+                {/* Search & Add Employees into this Department */}
+                <div className="p-3.5 rounded-xl border bg-background space-y-2.5">
+                  <div>
+                    <p className="text-xs font-semibold text-foreground">Add Employees to {editingDept.name}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Search by employee name, code, email, designation, or current department
+                    </p>
                   </div>
 
-                  {assignableEmployees.length > 0 && (
-                    <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t">
-                      <Select value={assignEmpId} onValueChange={setAssignEmpId}>
-                        <SelectTrigger className="h-9 text-xs flex-1">
-                          <SelectValue placeholder="Select existing employee from another department…" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {assignableEmployees.map(emp => (
-                            <SelectItem key={emp.id} value={emp.id}>
-                              {emp.name} ({emp.employee_code}) — {emp.departments?.name || 'Unassigned'}
-                            </SelectItem>
+                  {assignableEmployees.length === 0 ? (
+                    <p className="text-xs text-muted-foreground py-2">
+                      All employees are already assigned to {editingDept.name}.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="relative">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                        <Input
+                          placeholder="Search by name, code (e.g. FC011), email, designation, or department…"
+                          value={assignEmpSearch}
+                          onChange={e => setAssignEmpSearch(e.target.value)}
+                          className="pl-8 pr-8 h-9 text-xs"
+                        />
+                        {assignEmpSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setAssignEmpSearch('')}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                            aria-label="Clear employee search"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {filteredAssignable.length === 0 ? (
+                        <p className="text-xs text-muted-foreground text-center py-3 border border-dashed rounded-lg">
+                          No employees match "{assignEmpSearch.trim()}".
+                        </p>
+                      ) : (
+                        <div className="border rounded-lg divide-y max-h-36 overflow-y-auto">
+                          {filteredAssignable.map(emp => (
+                            <div
+                              key={emp.id}
+                              className="px-2.5 py-2 flex items-center justify-between gap-2 hover:bg-muted/30"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <Badge variant="outline" className="font-mono text-[10px] px-1.5 py-0">
+                                    {emp.employee_code}
+                                  </Badge>
+                                  <span className="font-medium text-xs truncate">{emp.name}</span>
+                                </div>
+                                <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                                  {emp.departments?.name || 'Unassigned'} · {emp.designation}
+                                </p>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={saving}
+                                onClick={() => handleAssignExistingToDept(emp.id)}
+                                className="h-7 px-2.5 text-[11px] border-primary/40 text-primary hover:bg-primary/5 flex-shrink-0"
+                              >
+                                <Plus className="h-3 w-3 mr-1" /> Add
+                              </Button>
+                            </div>
                           ))}
-                        </SelectContent>
-                      </Select>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!assignEmpId || saving}
-                        onClick={handleAssignExistingToDept}
-                        className="h-9 text-xs border-primary/40 text-primary hover:bg-primary/5"
-                      >
-                        <Plus className="h-3.5 w-3.5 mr-1" /> Add to Dept
-                      </Button>
-                    </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -1528,15 +1711,6 @@ export default function EmployeesPage() {
                                   title={emp.is_active ? 'Deactivate Employee' : 'Activate Employee'}
                                 >
                                   <Power className={`h-3.5 w-3.5 ${emp.is_active ? 'text-amber-600' : 'text-emerald-500'}`} />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-7 w-7 text-red-500 hover:text-red-700 hover:bg-red-50"
-                                  onClick={() => setDeleteEmpTarget(emp)}
-                                  title="Delete Employee"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
                                 </Button>
                               </>
                             )}

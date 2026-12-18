@@ -1,6 +1,6 @@
-# FluidControl ETMS (Trainova) — Master Project Guide, Testing Compendium & Viva Preparation
+# Employee Training Management and Compliance System (ETMCS / FluidControl ETMS) — Master Project Guide, Testing Compendium & Viva Preparation
 
-> **Project Name:** FluidControl Employee Training Management System (ETMS) / Trainova ETMS  
+> **Project Name:** Employee Training Management and Compliance System (ETMCS / FluidControl ETMS)  
 > **Client Organization:** Fluid Controls Pvt. Ltd.  
 > **Architecture:** React + TypeScript + Vite SPA with Supabase (PostgreSQL, Auth, Storage)  
 > **Purpose of This Document:** Single consolidated reference covering the complete project overview, module architecture, technology stack, database design, all testing types and exact test cases/names, security & performance verification, implementation notes, and comprehensive Viva Voce questions and answers.
@@ -26,7 +26,7 @@
 
 ## 1. Project Overview & Business Problem
 
-**FluidControl ETMS (Trainova)** is an enterprise **Employee Training Management and Compliance System** built for **Fluid Controls Pvt. Ltd.** to digitize, automate, and audit the complete workplace training lifecycle for industrial/corporate teams (aligned with **ISO 9001:2015** and **ISO 45001:2018** audit readiness).
+**FluidControl ETMS (Employee Training Management and Compliance System — ETMCS)** is an enterprise **Employee Training Management and Compliance System** built for **Fluid Controls Pvt. Ltd.** to digitize, automate, and audit the complete workplace training lifecycle for industrial/corporate teams (aligned with **ISO 9001:2015** and **ISO 45001:2018** audit readiness).
 
 ### Problems Solved
 * **Manual Spreadsheet Chaos:** Replaces error-prone manual Excel trackers for training schedules, attendance, and expiry/overdue status.
@@ -44,8 +44,8 @@ All application routes are configured in `src/App.tsx` with `React.lazy` code sp
 |---|---|---|
 | `/login` | `src/pages/LoginPage.tsx` | HR Admin sign-in via Email/Password and Google OAuth, password visibility toggle, and security allow-list error banner. |
 | `/dashboard` | `src/pages/DashboardPage.tsx` | KPI summary cards (Active Trainings, Active Employees, Scheduled This Quarter, Completion Rate, Overdue Count, Upcoming 7-Day Sessions), Recharts visualizations (Line, Bar, Pie charts), and automatic background overdue status sync (`refresh_overdue_training_statuses`). |
-| `/trainings` | `src/pages/TrainingsPage.tsx` | Training catalog CRUD (create, edit, search, activate/deactivate) with recurrence frequencies (`one_time`, `monthly`, `quarterly`, `half_yearly`, `yearly`, `as_required`) and Excel export. |
-| `/schedules` | `src/pages/SchedulesPage.tsx` | Dual **List View** and custom responsive **Calendar View** (Month/Quarter/Year), audience targeting (`all`, `department`, `selected`), `schedule_employees` resolution, instant session detail modal, and PDF attendance sheet/Excel exports. |
+| `/trainings` | `src/pages/TrainingsPage.tsx` | Training catalog CRUD (create, edit, search, activate/deactivate, 7-day delayed permanent deletion & restore) with recurrence frequencies (`one_time`, `monthly`, `quarterly`, `half_yearly`, `yearly`, `as_required`) and Excel export. |
+| `/schedules` | `src/pages/SchedulesPage.tsx` | Dual **List View** and custom responsive **Month Calendar View**, audience targeting (`all`, `department`, `selected`), `schedule_employees` resolution, instant session detail modal, Delete Schedule option, automatic EmailJS/logged notifications, and PDF attendance sheet/Excel exports. |
 | `/employees` | `src/pages/EmployeesPage.tsx` | Employee & Department CRUD, immutable `employee_code` enforcement, soft deactivation/reactivation, `.xlsx`/`.csv` template downloads, bulk Excel/CSV import with row-level validation, and PDF/Excel/CSV directory exports. |
 | `/attendance` | `src/pages/AttendancePage.tsx` | Session selector, batch **Mark All Present / Mark All Absent** actions, atomic save via PostgreSQL RPC `mark_attendance_and_update_history`, and printable PDF Attendance Sign-off Sheet export. |
 | `/quizzes` | `src/pages/QuizzesPage.tsx` | Schedule-linked assessment management (linking external Google Forms / quiz URLs and titles per training session). |
@@ -130,20 +130,20 @@ flowchart LR
 
 Defined in `database_setup.sql`:
 
-### 5.1 Tables (13 Total)
+### 5.1 Tables (12 Active Application Tables)
 1. **`departments`** — Organizational units (`id`, `name` UNIQUE).
-2. **`trainings`** — Master course catalog (`id`, `name`, `description`, `frequency` CHECK, `is_active`, `created_at`).
+2. **`trainings`** — Master course catalog (`id`, `name`, `description`, `frequency` CHECK, `is_active`, `scheduled_delete_at`, `created_at`).
 3. **`employees`** — Workforce directory (`id`, `employee_code` UNIQUE + regex `^FC[0-9A-Za-z_-]{2,}$`, `name`, `email`, `department_id` FK `ON DELETE RESTRICT`, `designation`, `is_active`).
 4. **`training_schedules`** — Planned/completed training sessions (`id`, `training_id` FK, `scheduled_date`, `trainer_name`, `group_type` CHECK `all`/`department`/`selected`, `department_id`, `status` CHECK `planned`/`ongoing`/`completed`/`cancelled`, `notes`, `created_at`).
 5. **`schedule_employees`** — Junction table resolving enrolled employees per schedule (`UNIQUE(schedule_id, employee_id)`).
 6. **`attendance`** — Per-session attendance status (`present`, `absent`, `not_marked`, `marked_at`, `UNIQUE(schedule_id, employee_id)`).
-7. **`employee_training_history`** — Historical compliance status (`completed`, `pending`, `overdue`, `completed_on`, `due_date`, `UNIQUE(employee_id, schedule_id)`).
+7. **`employee_training_history`** — Historical compliance status (`completed`, `pending`, `overdue`, `rescheduled`, `completed_on`, `due_date`, `UNIQUE(employee_id, schedule_id)`).
 8. **`quizzes`** — Assessment form links (`id`, `schedule_id` FK, `title`, `form_link`, `pass_score`).
-9. **`quiz_results`** — Employee quiz submissions (`id`, `quiz_id` FK, `employee_id` FK, `score`, `result_status` CHECK `pass`/`fail`/`pending_review`, `submitted_at`, `UNIQUE(quiz_id, employee_id)`).
+9. **`quiz_results`** — Employee quiz submissions schema (`id`, `quiz_id` FK, `employee_id` FK, `score`, `result_status` CHECK `pass`/`fail`/`pending_review`, `submitted_at`, `UNIQUE(quiz_id, employee_id)`).
 10. **`training_materials`** — SOPs, PDFs, videos, links (`id`, `training_id` FK, `title`, `file_url`, `resource_type` CHECK `pdf`/`video`/`link`/`doc`, `uploaded_at`).
-11. **`notifications`** — Staged alerts (`id`, `type` CHECK `reminder`/`overdue`/`new_training_assigned`, `schedule_id`, `employee_id`, `message`, `sent_at`, `status` CHECK `pending`/`sent`/`failed`).
-12. **`audit_log`** — Immutable append-only audit trail (`id`, `action`, `entity_type`, `entity_id`, `performed_by`, `details` JSONB, `created_at`).
-13. **`system_settings`** — Key-value JSONB configuration store (`company_profile`, `training_frequencies`, `notification_rules`, `compliance_thresholds`, `email_templates`).
+11. **`notifications`** — Notification audit/history log (`id`, `type` CHECK `reminder`/`overdue`/`new_training_assigned`, `schedule_id`, `employee_id`, `message`, `sent_at`, `status` CHECK `pending`/`sent`/`failed`).
+12. **`audit_log`** — Immutable append-only audit trail schema (`id`, `action`, `entity_type`, `entity_id`, `performed_by`, `details` JSONB, `created_at`).
+* **`RPC 3 — purge_expired_training_deletions()` (`SECURITY DEFINER`):** Permanently removes unreferenced `trainings` whose 7-day `scheduled_delete_at` grace period has elapsed.
 
 ### 5.2 Sequences, Triggers & Transactional RPCs
 * **Sequence & Generator:** `employee_code_seq` (starts at `101`) + `generate_employee_code()` generates collision-free `FCxxx` codes.
@@ -308,17 +308,17 @@ Across the QA & Production Review logs (`docs/qa/FINDINGS.md` and `docs/review/0
 > [!NOTE]
 > Being aware of these real codebase details is very helpful for technical reviews and Viva discussions:
 
-1. **Unused Declared Dependencies:** `package.json` and `vite.config.ts` still declare `@fullcalendar/*`, `react-hook-form`, `@hookform/resolvers`, `zod`, `date-fns`, `@radix-ui/react-avatar`, and `@radix-ui/react-toast`, even though `src/` currently implements its own custom calendar views (`SchedulesPage.tsx`) and controlled React form state.
-2. **Direct React Dependency Entry:** `react` and `react-dom` (`19.3.0`) are installed in `node_modules` and imported everywhere in `src/`, though they are not explicitly listed under `dependencies` in `package.json` (and older docs mention React 18).
-3. **Client-Side Audit Logger (`src/lib/audit.ts`):** `logAudit()` is currently stubbed as a no-op (`// Audit logging disabled per configuration`), even though pages call it and the `audit_log` table + `trg_protect_audit_log` trigger are active in `database_setup.sql`.
-4. **Settings & Background Email Dispatch:** `system_settings` is seeded in `database_setup.sql`, and docs mention `/settings`, `src/lib/settings.ts`, `pg_cron`, and Supabase Edge Functions for automated emails—however, in the current `src/` tree, `/settings` is not mounted and overdue refresh is triggered via RPC on Dashboard/Reports load while `NotificationsPage.tsx` handles template-based alert composition/copying.
+1. **Lean Dependency Footprint:** `package.json` explicitly declares `react` (`^19.3.0`), `react-dom` (`^19.3.0`), and only actively used libraries (unused legacy packages such as `@fullcalendar/*`, `zod`, `date-fns`, and `react-hook-form` were removed).
+2. **Client-Side Audit Logger (`src/lib/audit.ts`):** `logAudit()` is currently a no-op stub (`// Audit logging disabled per configuration`), while the `audit_log` table + `trg_protect_audit_log` trigger remain ready in `database_setup.sql` for future activation.
+3. **Quiz Results UI:** `quiz_results` exists in PostgreSQL and is queried read-only by `/emails`, whereas score grading UI is not yet built in `/quizzes`.
+4. **Email Dispatch Mechanism:** When `VITE_EMAILJS_SERVICE_ID`, `VITE_EMAILJS_TEMPLATE_ID`, and `VITE_EMAILJS_PUBLIC_KEY` are configured, scheduling dispatches automatic background emails via EmailJS; otherwise it logs to `notifications` and HR triggers manual dispatch in `/emails` via Gmail, Outlook Web, or `mailto:`.
 
 ---
 
-## 12. Viva Voce Questions & Model Answers (35+ Questions)
+## 12. Viva Voce Questions & Model Answers (35 Questions)
 
 ### A. Project Overview & Domain Logic
-1. **Q: What is FluidControl ETMS (Trainova), and why was it built?**  
+1. **Q: What is Employee Training Management and Compliance System (ETMCS / FluidControl ETMS), and why was it built?**  
    **A:** It is an enterprise Employee Training Management System built for Fluid Controls Pvt. Ltd. to replace manual spreadsheets with an end-to-end digital workflow covering training catalogs, scheduling, attendance, quizzes, SOP materials, overdue tracking, and ISO 9001/45001-ready PDF/Excel compliance reporting.
 
 2. **Q: Explain the end-to-end training lifecycle in your system.**  
@@ -429,14 +429,14 @@ Across the QA & Production Review logs (`docs/qa/FINDINGS.md` and `docs/review/0
 31. **Q: Why is an HR allow-list inside `AuthContext.tsx` alone not sufficient without backend enforcement?**  
     **A:** While `AuthContext.tsx` immediately rejects unauthorized emails in the browser, client-side JavaScript can be inspected or modified by an attacker. For defense-in-depth, the same email/domain allow-list check should also be enforced inside Supabase Auth Hooks (Before User Created / Custom Access Token hook) or PostgreSQL RLS policies (`auth.jwt() ->> 'email'`).
 
-32. **Q: Why does `database_setup.sql` include an `"Anon fallback upload training-materials"` storage policy, and should it stay in production?**  
-    **A:** That policy allows `anon` inserts into `training-materials` (useful during initial setup/testing). In strict production, it should be dropped so only `authenticated` HR users can upload files, matching the principle of least privilege.
+32. **Q: Why does the hardened `database_setup.sql` restrict `training-materials` uploads strictly to `authenticated` users?**  
+    **A:** Restricting uploads to `authenticated` users (removing any anonymous upload fallback) enforces the principle of least privilege so only signed-in HR personnel can upload or delete training files, while read access remains public via object URLs.
 
-33. **Q: Are all packages in `package.json` actively used in `src/`?**  
-    **A:** Most are actively used (`@supabase/supabase-js`, `@tanstack/react-query`, `react-router-dom`, `recharts`, `jspdf`, `jspdf-autotable`, `xlsx`, `lucide-react`, `sonner`, Tailwind, and Radix UI primitives like `dialog`, `dropdown-menu`, `select`, `tabs`, `popover`, etc.). However, `@fullcalendar/*`, `react-hook-form`, `@hookform/resolvers`, `zod`, `date-fns`, `@radix-ui/react-avatar`, and `@radix-ui/react-toast` are declared in `package.json` while `SchedulesPage.tsx` uses a custom React calendar, `sonner` handles toasts, and pages use React state—cleaning unused dependencies is a straightforward maintenance improvement.
+33. **Q: How is the dependency footprint kept minimal for Vite bundling?**  
+    **A:** Only actively imported libraries are retained in `package.json`, with `vite.config.ts` splitting heavy vendors (`vendor-react`, `vendor-pdf`, `vendor-xlsx`, `vendor-supabase`, `vendor-query`) into separate chunks alongside route-level `React.lazy`.
 
 34. **Q: How does `UserProfileMenu.tsx` store uploaded/webcam avatars, and what would you improve at scale?**  
     **A:** Currently it reads the image as a Base64 Data URL (`FileReader.readAsDataURL` / canvas `toDataURL`) and saves it in `localStorage` and Supabase `auth.updateUser({ data })`. At larger scale, uploading the avatar to a dedicated Supabase Storage `avatars` bucket and storing only the URL in user metadata avoids bloating JWT/user metadata size.
 
 35. **Q: What future enhancements are natural next steps for FluidControl ETMS?**  
-    **A:** (1) Automated transactional email dispatch via Supabase Edge Functions (Resend/SendGrid) + `pg_cron` daily reminders; (2) TOTP Multi-Factor Authentication (MFA) for HR Admins; (3) Read-only Employee Self-Service portal for viewing upcoming trainings & quiz links; (4) Mounting `/settings` UI backed by the existing `system_settings` table; (5) Multilingual shopfloor UI (Hindi/Marathi).
+    **A:** (1) Full server-side SMTP / Edge Function scheduled reminder queues; (2) TOTP Multi-Factor Authentication (MFA) for HR Admins; (3) Read-only Employee Self-Service portal for viewing upcoming trainings & quiz links; (4) Quiz score entry/tracking UI backed by `quiz_results`; (5) Multilingual shopfloor UI (Hindi/Marathi).

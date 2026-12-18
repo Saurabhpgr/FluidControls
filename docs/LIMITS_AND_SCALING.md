@@ -10,7 +10,7 @@ This document benchmarks the operational limits of the **FluidControl Employee T
 |---|---|---|---|---|
 | **Employee Master Directory** | 5,000 employees | $< 250\text{ms}$ query time | Paginated / 100 per page | Virtualized table rendering + database indexing on `(department_id, name)` |
 | **All-Employee Scheduling** | 5,000 employees | $< 800\text{ms}$ resolution | 5,000 per schedule | Batch insert into `schedule_employees` using PostgreSQL array unnesting |
-| **Attendance Batch Save** | 5,000 records | $< 1.2\text{s}$ atomic write | 5,000 records | `mark_attendance_atomic` RPC inside a single database transaction |
+| **Attendance Batch Save** | 5,000 records | $< 1.2\text{s}$ atomic write | 5,000 records | `mark_attendance_and_update_history` RPC inside a single database transaction |
 | **Compliance History Query** | 100,000 records | $< 400\text{ms}$ query | Paginated / Filtered | Index on `(due_date, status, employee_id)` |
 | **PDF Compliance Report Generation** | 5,000 rows | $\approx 2.1\text{s}$ client-side | 5,000 rows | Client-side jsPDF with streamed table chunking |
 | **Excel (.xlsx) Export** | 50,000 rows | $\approx 1.8\text{s}$ client-side | 100,000 rows | SheetJS WebWorker for background generation |

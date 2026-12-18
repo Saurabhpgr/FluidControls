@@ -18,6 +18,7 @@ export interface Database {
           description: string | null
           frequency: TrainingFrequency
           is_active: boolean
+          scheduled_delete_at: string | null
           created_at: string
         }
         Insert: {
@@ -26,6 +27,7 @@ export interface Database {
           description?: string | null
           frequency: TrainingFrequency
           is_active?: boolean
+          scheduled_delete_at?: string | null
           created_at?: string
         }
         Update: {
@@ -34,6 +36,7 @@ export interface Database {
           description?: string | null
           frequency?: TrainingFrequency
           is_active?: boolean
+          scheduled_delete_at?: string | null
           created_at?: string
         }
         Relationships: []

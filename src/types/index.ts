@@ -14,6 +14,7 @@ export interface Training {
   description: string | null
   frequency: TrainingFrequency
   is_active: boolean
+  scheduled_delete_at?: string | null
   created_at: string
 }
 

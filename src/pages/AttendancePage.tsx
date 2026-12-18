@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react'
-import { Search, ClipboardCheck, Save, Download, CheckCircle, XCircle, AlertTriangle, Lock, CalendarPlus } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { ClipboardCheck, Save, Download, CheckCircle, XCircle, AlertTriangle, CalendarPlus } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { logAudit } from '@/lib/audit'
 import { exportToExcel } from '@/lib/excel'
@@ -11,9 +11,8 @@ import type { TrainingSchedule, AttendanceEntry } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Badge } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
-import { formatDate, getStatusColor } from '@/lib/utils'
+import { formatDate, getStatusColor, computeDueDate, extractErrorMessage, toLocalDateString } from '@/lib/utils'
 import { toast } from 'sonner'
 
 export default function AttendancePage() {
@@ -21,6 +20,7 @@ export default function AttendancePage() {
   const [selectedScheduleId, setSelectedScheduleId] = useState('')
   const [attendance, setAttendance] = useState<AttendanceEntry[]>([])
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [selectedSchedule, setSelectedSchedule] = useState<TrainingSchedule | null>(null)
   const [rescheduleOpen, setRescheduleOpen] = useState(false)
@@ -30,30 +30,42 @@ export default function AttendancePage() {
   }, [])
 
   const loadSchedules = async () => {
-    const { data } = await supabase
-      .from('training_schedules')
-      .select('*, trainings(name)')
-      .order('scheduled_date', { ascending: false })
-    setSchedules((data || []) as unknown as TrainingSchedule[])
+    setLoadError(null)
+    try {
+      const { data, error } = await supabase
+        .from('training_schedules')
+        .select('*, trainings(name)')
+        .neq('status', 'cancelled')
+        .order('scheduled_date', { ascending: false })
+      if (error) throw error
+      setSchedules((data || []) as unknown as TrainingSchedule[])
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Failed to load training schedules')
+      setLoadError(msg)
+      toast.error(msg)
+    }
   }
 
   const loadAttendance = async (scheduleId: string) => {
     setLoading(true)
+    setLoadError(null)
     try {
-      const { data: schedRow } = await supabase
+      const { data: schedRow, error: schedErr } = await supabase
         .from('training_schedules')
         .select('*, trainings(name)')
         .eq('id', scheduleId)
         .single()
+      if (schedErr) throw schedErr
 
       const schedule = (schedRow as unknown as TrainingSchedule) || schedules.find(s => s.id === scheduleId) || null
       setSelectedSchedule(schedule)
 
       // Get schedule employees with their current attendance status
-      const { data: seData } = await supabase
+      const { data: seData, error: seErr } = await supabase
         .from('schedule_employees')
         .select('employee_id, employees(id, name, employee_code, designation, departments(name))')
         .eq('schedule_id', scheduleId)
+      if (seErr) throw seErr
 
       let enrolledRows = seData || []
 
@@ -70,15 +82,15 @@ export default function AttendancePage() {
         if (schedule.group_type === 'department' && schedule.department_id) {
           empQuery = empQuery.eq('department_id', schedule.department_id)
         }
-        const { data: groupEmps } = await empQuery
+        const { data: groupEmps, error: groupErr } = await empQuery
+        if (groupErr) throw groupErr
+
         const existingIds = new Set(enrolledRows.map(r => r.employee_id))
         const missingEmps = (groupEmps || []).filter(e => !existingIds.has(e.id))
 
         if (missingEmps.length > 0) {
-          const dueDate = new Date(new Date(schedule.scheduled_date).getTime() + 7 * 24 * 60 * 60 * 1000)
-            .toISOString()
-            .split('T')[0]
-          await Promise.all([
+          const dueDate = computeDueDate(schedule.scheduled_date)
+          const [upSe, upAtt, upHist] = await Promise.all([
             supabase.from('schedule_employees').upsert(
               missingEmps.map(e => ({ schedule_id: scheduleId, employee_id: e.id })),
               { onConflict: 'schedule_id,employee_id', ignoreDuplicates: true }
@@ -98,18 +110,23 @@ export default function AttendancePage() {
               { onConflict: 'employee_id,schedule_id', ignoreDuplicates: true }
             ),
           ])
-          const { data: refreshedSe } = await supabase
+          const syncErr = upSe.error || upAtt.error || upHist.error
+          if (syncErr) throw syncErr
+
+          const { data: refreshedSe, error: refErr } = await supabase
             .from('schedule_employees')
             .select('employee_id, employees(id, name, employee_code, designation, departments(name))')
             .eq('schedule_id', scheduleId)
+          if (refErr) throw refErr
           enrolledRows = refreshedSe || enrolledRows
         }
       }
 
-      const { data: attData } = await supabase
+      const { data: attData, error: attErr } = await supabase
         .from('attendance')
         .select('employee_id, attendance_status')
         .eq('schedule_id', scheduleId)
+      if (attErr) throw attErr
 
       const attMap = new Map(attData?.map(a => [a.employee_id, a.attendance_status]) || [])
 
@@ -135,6 +152,11 @@ export default function AttendancePage() {
         .sort((a, b) => a.employee_name.localeCompare(b.employee_name))
 
       setAttendance(entries)
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Failed to load attendance records from database')
+      setLoadError(msg)
+      toast.error(msg)
+      setAttendance([])
     } finally {
       setLoading(false)
     }
@@ -145,7 +167,7 @@ export default function AttendancePage() {
     else { setAttendance([]); setSelectedSchedule(null) }
   }, [selectedScheduleId])
 
-  const todayStr = new Date().toISOString().split('T')[0]
+  const todayStr = toLocalDateString()
   const isFutureSchedule = Boolean(selectedSchedule && selectedSchedule.scheduled_date > todayStr)
 
   const markAll = (status: 'present' | 'absent') => {
@@ -208,9 +230,7 @@ export default function AttendancePage() {
           // 2. Update employee training history
         if (selectedSchedule) {
           const presentIds: string[] = []
-          const fallbackDueDate = new Date(new Date(selectedSchedule.scheduled_date).getTime() + 7 * 24 * 60 * 60 * 1000)
-            .toISOString()
-            .split('T')[0]
+          const fallbackDueDate = computeDueDate(selectedSchedule.scheduled_date)
           const isPastDue = fallbackDueDate < todayStr
 
           for (const a of attendance) {
@@ -224,15 +244,19 @@ export default function AttendancePage() {
                   : a.attendance_status === 'absent' && isPastDue
                   ? 'overdue'
                   : 'pending',
+              completed_on: a.attendance_status === 'present' ? selectedSchedule.scheduled_date : null,
+              due_date:
+                a.attendance_status === 'present'
+                  ? null
+                  : fallbackDueDate,
             }
             if (a.attendance_status === 'present') {
-              histPayload.completed_on = selectedSchedule.scheduled_date
-              histPayload.due_date = null
               presentIds.push(a.employee_id)
-            } else if (a.attendance_status === 'absent') {
-              histPayload.due_date = fallbackDueDate
             }
-            await supabase.from('employee_training_history').upsert(histPayload, { onConflict: 'employee_id,schedule_id' })
+            const { error: histUpsertErr } = await supabase
+              .from('employee_training_history')
+              .upsert(histPayload, { onConflict: 'employee_id,schedule_id' })
+            if (histUpsertErr) throw histUpsertErr
           }
 
           if (presentIds.length > 0) {
@@ -244,11 +268,15 @@ export default function AttendancePage() {
             )
           }
 
-          // 3. Mark schedule as completed if all marked
+          // 3. Update schedule status accurately based on marked rows
           const hasUnmarked = attendance.some(a => a.attendance_status === 'not_marked')
-          if (!hasUnmarked) {
-            await supabase.from('training_schedules').update({ status: 'completed' }).eq('id', selectedScheduleId)
-          }
+          const hasMarked = attendance.some(a => a.attendance_status !== 'not_marked')
+          const nextScheduleStatus = !hasUnmarked ? 'completed' : hasMarked ? 'ongoing' : 'planned'
+          const { error: schedUpdateErr } = await supabase
+            .from('training_schedules')
+            .update({ status: nextScheduleStatus })
+            .eq('id', selectedScheduleId)
+          if (schedUpdateErr) throw schedUpdateErr
         }
       }
 
@@ -264,12 +292,10 @@ export default function AttendancePage() {
       })
 
       toast.success('Attendance saved and training history updated!')
-      loadSchedules()
-      loadAttendance(selectedScheduleId)
+      await Promise.all([loadSchedules(), loadAttendance(selectedScheduleId)])
     } catch (e: unknown) {
       console.error('Attendance save error:', e)
-      const err = e as { message?: string }
-      toast.error(err?.message || 'Failed to save attendance')
+      toast.error(extractErrorMessage(e, 'Failed to save attendance'))
     } finally {
       setSaving(false)
     }
@@ -323,6 +349,25 @@ export default function AttendancePage() {
           <p className="page-subtitle">Mark attendance for training sessions</p>
         </div>
       </div>
+
+      {loadError && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              loadSchedules()
+              if (selectedScheduleId) loadAttendance(selectedScheduleId)
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
 
       <Card>
         <CardContent className="pt-6">

@@ -1,9 +1,9 @@
-# Trainova ETMS (FluidControl) — Production-Readiness Baseline Report
+# FluidControl ETMS (FluidControl) — Production-Readiness Baseline Report
 
 **Document ID:** `docs/review/00_BASELINE.md`  
 **Review Execution Date:** October 13, 2026  
 **Auditor:** Multi-Role Production-Readiness Review Board (Lead Principal Engineer)  
-**Target System:** Trainova Employee Training Management System (Client: Fluid Controls Pvt. Ltd.)  
+**Target System:** Employee Training Management and Compliance System (ETMCS) (Client: Fluid Controls Pvt. Ltd.)  
 
 ---
 

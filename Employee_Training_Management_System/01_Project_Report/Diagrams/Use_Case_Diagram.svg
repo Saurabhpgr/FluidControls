@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="860" viewBox="0 0 1400 860" font-family="Segoe UI, Arial, sans-serif">
+  <rect width="1400" height="860" fill="#F8FAFC"/>
+  <rect x="0" y="0" width="1400" height="65" fill="#0F172A"/>
+  <text x="40" y="40" font-size="22" font-weight="700" fill="#FFFFFF">Use Case Diagram — FluidControl ETMCS Actors &amp; Functional Boundaries</text>
+
+  <!-- System Boundary -->
+  <rect x="290" y="90" width="820" height="740" rx="16" fill="#FFFFFF" stroke="#1E3A8A" stroke-width="2.5"/>
+  <text x="700" y="122" font-size="16" font-weight="700" fill="#1E3A8A" text-anchor="middle">FluidControl Employee Training Management &amp; Compliance System</text>
+
+  <!-- Use cases -->
+  <g fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8">
+    <ellipse cx="520" cy="175" rx="165" ry="28"/>
+    <ellipse cx="520" cy="245" rx="165" ry="28"/>
+    <ellipse cx="520" cy="315" rx="165" ry="28"/>
+    <ellipse cx="520" cy="385" rx="165" ry="28"/>
+    <ellipse cx="520" cy="455" rx="165" ry="28"/>
+    <ellipse cx="520" cy="525" rx="165" ry="28"/>
+    <ellipse cx="520" cy="595" rx="165" ry="28"/>
+    <ellipse cx="520" cy="665" rx="165" ry="28"/>
+    <ellipse cx="520" cy="735" rx="165" ry="28"/>
+    <ellipse cx="890" cy="210" rx="165" ry="28"/>
+    <ellipse cx="890" cy="310" rx="165" ry="28"/>
+    <ellipse cx="890" cy="420" rx="165" ry="28"/>
+    <ellipse cx="890" cy="530" rx="165" ry="28"/>
+    <ellipse cx="890" cy="640" rx="165" ry="28"/>
+    <ellipse cx="890" cy="740" rx="165" ry="28"/>
+  </g>
+  <g font-size="13" font-weight="600" fill="#0F172A" text-anchor="middle">
+    <text x="520" y="180">UC-01: HR Login &amp; Allow-List Verification</text>
+    <text x="520" y="250">UC-02: View Compliance Dashboard &amp; Alerts</text>
+    <text x="520" y="320">UC-03: Manage Trainings &amp; 7-Day Deletion</text>
+    <text x="520" y="390">UC-04: Manage Employees (FCxxx) &amp; Bulk Import</text>
+    <text x="520" y="460">UC-05: Manage Departments &amp; Search Assignment</text>
+    <text x="520" y="530">UC-06: Schedule Training &amp; Auto-Notify Staff</text>
+    <text x="520" y="600">UC-07: Mark Atomic Attendance &amp; Clear Overdue</text>
+    <text x="520" y="670">UC-08: Re-schedule Absent / Overdue Staff</text>
+    <text x="520" y="740">UC-09: Manage Profile, Avatar Webcam &amp; Password</text>
+
+    <text x="890" y="215">UC-10: Link External Google Form Quizzes</text>
+    <text x="890" y="315">UC-11: Upload SOPs &amp; Video Materials (50 MB)</text>
+    <text x="890" y="425">UC-12: Send Template Alerts / Mass BCC Emails</text>
+    <text x="890" y="535">UC-13: Filter Reports &amp; Export PDF / Excel / CSV</text>
+    <text x="890" y="645">UC-14: Deploy Schema, RLS &amp; Run Integrity Tests</text>
+    <text x="890" y="745">UC-15: Attend Session, Sign Sheet &amp; Submit Quiz</text>
+  </g>
+
+  <!-- Actor Helper: stick figure text boxes cleanly -->
+  <!-- Left Actor 1: HR Super Admin -->
+  <circle cx="110" cy="240" r="22" fill="#DBEAFE" stroke="#1E40AF" stroke-width="2"/>
+  <line x1="110" y1="262" x2="110" y2="320" stroke="#1E40AF" stroke-width="2.5"/>
+  <line x1="75" y1="282" x2="145" y2="282" stroke="#1E40AF" stroke-width="2.5"/>
+  <line x1="110" y1="320" x2="82" y2="365" stroke="#1E40AF" stroke-width="2.5"/>
+  <line x1="110" y1="320" x2="138" y2="365" stroke="#1E40AF" stroke-width="2.5"/>
+  <text x="110" y="390" font-size="14" font-weight="700" fill="#1E3A8A" text-anchor="middle">HR Super Admin</text>
+  <text x="110" y="408" font-size="11.5" fill="#475569" text-anchor="middle">(Primary Authenticated User)</text>
+
+  <!-- Left Actor 2: Training Coordinator -->
+  <circle cx="110" cy="560" r="22" fill="#ECFDF5" stroke="#065F46" stroke-width="2"/>
+  <line x1="110" y1="582" x2="110" y2="640" stroke="#065F46" stroke-width="2.5"/>
+  <line x1="75" y1="602" x2="145" y2="602" stroke="#065F46" stroke-width="2.5"/>
+  <line x1="110" y1="640" x2="82" y2="685" stroke="#065F46" stroke-width="2.5"/>
+  <line x1="110" y1="640" x2="138" y2="685" stroke="#065F46" stroke-width="2.5"/>
+  <text x="110" y="710" font-size="14" font-weight="700" fill="#065F46" text-anchor="middle">Training Coordinator</text>
+  <text x="110" y="728" font-size="11.5" fill="#475569" text-anchor="middle">(Delegated HR / Print Sheet)</text>
+
+  <!-- Right Actor 1: DBA -->
+  <circle cx="1275" cy="570" r="22" fill="#FEF3C7" stroke="#92400E" stroke-width="2"/>
+  <line x1="1275" y1="592" x2="1275" y2="650" stroke="#92400E" stroke-width="2.5"/>
+  <line x1="1240" y1="612" x2="1310" y2="612" stroke="#92400E" stroke-width="2.5"/>
+  <line x1="1275" y1="650" x2="1247" y2="695" stroke="#92400E" stroke-width="2.5"/>
+  <line x1="1275" y1="650" x2="1303" y2="695" stroke="#92400E" stroke-width="2.5"/>
+  <text x="1275" y="720" font-size="14" font-weight="700" fill="#92400E" text-anchor="middle">System / DBA</text>
+  <text x="1275" y="738" font-size="11.5" fill="#475569" text-anchor="middle">(Supabase SQL Console)</text>
+
+  <!-- Right Actor 2: Employee Subject -->
+  <circle cx="1275" cy="240" r="22" fill="#F3E8FF" stroke="#6B21A8" stroke-width="2"/>
+  <line x1="1275" y1="262" x2="1275" y2="320" stroke="#6B21A8" stroke-width="2.5"/>
+  <line x1="1240" y1="282" x2="1310" y2="282" stroke="#6B21A8" stroke-width="2.5"/>
+  <line x1="1275" y1="320" x2="1247" y2="365" stroke="#6B21A8" stroke-width="2.5"/>
+  <line x1="1275" y1="320" x2="1303" y2="365" stroke="#6B21A8" stroke-width="2.5"/>
+  <text x="1275" y="390" font-size="14" font-weight="700" fill="#6B21A8" text-anchor="middle">Tracked Employee</text>
+  <text x="1275" y="408" font-size="11.5" fill="#475569" text-anchor="middle">(No Direct App Login)</text>
+
+  <!-- Associations -->
+  <g stroke="#64748B" stroke-width="1.4" opacity="0.8">
+    <line x1="150" y1="270" x2="355" y2="175"/>
+    <line x1="150" y1="280" x2="355" y2="245"/>
+    <line x1="150" y1="290" x2="355" y2="315"/>
+    <line x1="150" y1="300" x2="355" y2="385"/>
+    <line x1="150" y1="310" x2="355" y2="455"/>
+    <line x1="150" y1="320" x2="355" y2="525"/>
+    <line x1="150" y1="330" x2="355" y2="595"/>
+    <line x1="150" y1="340" x2="355" y2="665"/>
+    <line x1="150" y1="350" x2="355" y2="735"/>
+    <line x1="150" y1="600" x2="355" y2="595"/>
+    <line x1="150" y1="615" x2="725" y2="310"/>
+    <line x1="150" y1="625" x2="725" y2="210"/>
+    <line x1="150" y1="635" x2="725" y2="530"/>
+    <line x1="1235" y1="630" x2="1055" y2="640"/>
+    <line x1="1235" y1="290" x2="1055" y2="420"/>
+    <line x1="1235" y1="305" x2="1055" y2="740"/>
+  </g>
+</svg>

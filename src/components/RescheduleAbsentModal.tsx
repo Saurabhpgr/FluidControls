@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CalendarPlus, Users, CalendarClock, CheckCircle2, AlertCircle } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { rescheduleAbsentEmployees, type RescheduleEmployeeTarget } from '@/lib/reschedule'
